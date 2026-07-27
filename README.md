@@ -1,36 +1,47 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Elja Ekonomipilot
 
-## Getting Started
+Svensk webbaserad ekonomitjänst för små byggföretag. Gör företagets ekonomi begriplig utan bokföringsspråk.
 
-First, run the development server:
+## Stack
+
+- Next.js (App Router) + TypeScript strict
+- Tailwind CSS
+- Supabase (migrationer + klient redo)
+- Demoläge med lokal lagring så appen går att använda direkt
+
+## Kom igång
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Öppna [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+**Demo-inloggning:** `demo@elja.se` / `elja1234`
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Data sparas i webbläsarens localStorage tills Supabase kopplas.
 
-## Learn More
+## Supabase
 
-To learn more about Next.js, take a look at the following resources:
+1. Skapa projekt i Supabase
+2. Kör `supabase/migrations/001_initial.sql`
+3. Kopiera `.env.example` till `.env.local` och fyll i nycklar
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Script
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- `npm run dev` — utvecklingsserver
+- `npm run lint` — ESLint
+- `npm run typecheck` — TypeScript
+- `npm run build` — produktionsbuild
 
-## Deploy on Vercel
+## Moduler
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Översikt (fria pengar + prognos)
+2. Kundfakturor
+3. Leverantörsskulder
+4. Personal
+5. Moms
+6. Kassaflöde (tre scenarier)
+7. Byggdagbok
+8. Inställningar + historik
