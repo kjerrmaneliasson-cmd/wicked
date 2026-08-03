@@ -23,7 +23,7 @@ export default function HomePage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center text-ink-muted">
-      Laddar Elja…
+      Laddar Wicked…
     </div>
   );
 }

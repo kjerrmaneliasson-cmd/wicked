@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { DebtRepaymentPlanPanel } from "@/components/debts/DebtRepaymentPlanPanel";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PrimaryButton, SecondaryButton } from "@/components/ui/FormField";
@@ -11,18 +12,30 @@ import {
   StatusBadge,
   priorityTone,
 } from "@/components/ui/StatusBadge";
+import { useVatView } from "@/components/vat/VatViewProvider";
 import { useAppStore } from "@/data/store";
 import { priorityLabel, supplierStatusLabel } from "@/lib/copy";
+import { suggestDebtRepaymentPlan } from "@/lib/debt-repayment-plan";
+import { calcFreeMoney } from "@/lib/free-money";
 import { formatDateSv } from "@/lib/format";
+import { formatInstallmentProgress } from "@/lib/installment-plan";
+import { displayFromIncVat } from "@/lib/vat-view";
 
 export default function DebtsPage() {
   const { data, archiveSupplierInvoice } = useAppStore();
-  const [archiveId, setArchiveId] = useState<string | null>(null);
+  const { vatView, vatLabel } = useVatView();
+  const vatRate = data.settings.vatRatePercent || 25;
+  const [removeId, setRemoveId] = useState<string | null>(null);
 
   const invoices = useMemo(
     () => data.supplierInvoices.filter((i) => !i.archivedAt && !i.voidedAt),
     [data.supplierInvoices],
   );
+
+  const repaymentPlan = useMemo(() => {
+    const free = Math.max(0, calcFreeMoney(data).freeMoney);
+    return suggestDebtRepaymentPlan(data, free);
+  }, [data]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, typeof invoices>();
@@ -61,6 +74,8 @@ export default function DebtsPage() {
         />
       ) : (
         <div className="space-y-6">
+          <DebtRepaymentPlanPanel plan={repaymentPlan} />
+
           {grouped.map(([supplierId, items]) => {
             const total = items.reduce((sum, i) => sum + i.remainingDebt, 0);
             return (
@@ -72,61 +87,108 @@ export default function DebtsPage() {
                   <h2 className="font-semibold text-ink">
                     {supplierName(supplierId)}
                   </h2>
-                  <Money amount={total} />
+                  <div className="text-right">
+                    <Money
+                      amount={displayFromIncVat(total, vatView, vatRate)}
+                    />
+                    <p className="text-xs text-ink-muted">{vatLabel}</p>
+                  </div>
                 </div>
                 <ul className="divide-y divide-border">
-                  {items.map((invoice) => (
-                    <li
-                      key={invoice.id}
-                      className="flex flex-col gap-3 px-4 py-4 md:flex-row md:items-center md:justify-between"
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="font-medium">{invoice.invoiceNumber}</p>
-                          <StatusBadge
-                            label={priorityLabel[invoice.priority]}
-                            tone={priorityTone(invoice.priority)}
-                          />
-                          <StatusBadge
-                            label={supplierStatusLabel[invoice.status]}
-                            tone={
-                              invoice.status === "forfallen" ? "danger" : "neutral"
-                            }
-                          />
-                        </div>
-                        <p className="mt-1 text-sm text-ink-muted">
-                          Förfaller {formatDateSv(invoice.dueDate)}
-                          {invoice.nextPaymentDate
-                            ? ` · nästa betalning ${formatDateSv(invoice.nextPaymentDate)}`
-                            : ""}
-                        </p>
-                        {invoice.notes ? (
-                          <p className="mt-1 text-sm text-ink-muted">
-                            {invoice.notes}
-                          </p>
-                        ) : null}
-                      </div>
-                      <div className="flex items-center justify-between gap-4 md:flex-col md:items-end">
-                        <div className="text-right">
-                          <Money amount={invoice.remainingDebt} size="lg" />
-                          <p className="text-xs text-ink-muted">
-                            Avbetalning{" "}
-                            <Money
-                              amount={invoice.installmentAmount}
-                              size="sm"
-                              tone="muted"
+                  {items.map((invoice) => {
+                    const hasPlan =
+                      Boolean(invoice.nextPaymentDate) &&
+                      invoice.installmentAmount > 0;
+                    const progress = formatInstallmentProgress(
+                      invoice.installmentPlanCount,
+                      invoice.installmentsPaid,
+                    );
+                    return (
+                      <li
+                        key={invoice.id}
+                        className="flex flex-col gap-3 px-4 py-4 md:flex-row md:items-center md:justify-between"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-medium">
+                              {invoice.invoiceNumber}
+                            </p>
+                            <StatusBadge
+                              label={priorityLabel[invoice.priority]}
+                              tone={priorityTone(invoice.priority)}
                             />
+                            <StatusBadge
+                              label={supplierStatusLabel[invoice.status]}
+                              tone={
+                                invoice.status === "forfallen"
+                                  ? "danger"
+                                  : "neutral"
+                              }
+                            />
+                            {hasPlan ? (
+                              <StatusBadge
+                                label={progress ?? "Avbetalning"}
+                                tone="ok"
+                              />
+                            ) : null}
+                          </div>
+                          <p className="mt-1 text-sm text-ink-muted">
+                            Förfaller {formatDateSv(invoice.dueDate)}
+                            {hasPlan
+                              ? ` · nästa betalning ${formatDateSv(invoice.nextPaymentDate!)}`
+                              : ""}
                           </p>
+                          {invoice.notes ? (
+                            <p className="mt-1 text-sm text-ink-muted">
+                              {invoice.notes}
+                            </p>
+                          ) : null}
                         </div>
-                        <SecondaryButton
-                          type="button"
-                          onClick={() => setArchiveId(invoice.id)}
-                        >
-                          Arkivera
-                        </SecondaryButton>
-                      </div>
-                    </li>
-                  ))}
+                        <div className="flex flex-col gap-2 md:items-end">
+                          <div className="text-right">
+                            <Money
+                              amount={displayFromIncVat(
+                                invoice.remainingDebt,
+                                vatView,
+                                vatRate,
+                              )}
+                              size="lg"
+                            />
+                            <p className="text-xs text-ink-muted">{vatLabel}</p>
+                            {hasPlan ? (
+                              <p className="text-xs text-ink-muted">
+                                {progress
+                                  ? `Del ${Number(invoice.installmentsPaid ?? 0) + 1}/${invoice.installmentPlanCount}: `
+                                  : "Avbetalning "}
+                                <Money
+                                  amount={displayFromIncVat(
+                                    invoice.installmentAmount,
+                                    vatView,
+                                    vatRate,
+                                  )}
+                                  size="sm"
+                                  tone="muted"
+                                />
+                              </p>
+                            ) : null}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <Link href={`/skulder/${invoice.id}`}>
+                              <SecondaryButton type="button">
+                                Ändra
+                              </SecondaryButton>
+                            </Link>
+                            <SecondaryButton
+                              type="button"
+                              onClick={() => setRemoveId(invoice.id)}
+                            >
+                              Ta bort
+                            </SecondaryButton>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             );
@@ -135,15 +197,15 @@ export default function DebtsPage() {
       )}
 
       <ConfirmDialog
-        open={Boolean(archiveId)}
-        title="Arkivera skuld?"
-        description="Posten döljs men sparas i historiken. Inget raderas permanent."
-        confirmLabel="Arkivera"
+        open={Boolean(removeId)}
+        title="Ta bort skuld?"
+        description="Posten döljs från listan och prognosen. Du kan inte ångra i appen."
+        confirmLabel="Ta bort"
         danger
-        onCancel={() => setArchiveId(null)}
+        onCancel={() => setRemoveId(null)}
         onConfirm={() => {
-          if (archiveId) archiveSupplierInvoice(archiveId);
-          setArchiveId(null);
+          if (removeId) archiveSupplierInvoice(removeId);
+          setRemoveId(null);
         }}
       />
     </div>

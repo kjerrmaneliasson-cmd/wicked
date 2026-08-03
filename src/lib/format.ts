@@ -29,6 +29,16 @@ export function formatPercent(value: number): string {
   return `${value.toLocaleString("sv-SE", { maximumFractionDigits: 2 })} %`;
 }
 
+/**
+ * Svenskt organisationsnummer: max 10 siffror, alltid med bindestreck
+ * innan de sista fyra (XXXXXX-XXXX).
+ */
+export function formatOrganizationNumber(input: string): string {
+  const digits = input.replace(/\D/g, "").slice(0, 10);
+  if (digits.length <= 6) return digits;
+  return `${digits.slice(0, 6)}-${digits.slice(6)}`;
+}
+
 export function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }

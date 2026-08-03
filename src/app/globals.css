@@ -1,6 +1,35 @@
 @import "tailwindcss";
 
+/* Wicked Business — mörk default enligt designmockups (SRS kap 2) */
 :root {
+  --bg: #141716;
+  --bg-accent: #1c211e;
+  --surface: #222826;
+  --surface-muted: #2c3330;
+  --ink: #f3efe7;
+  --ink-muted: #a8b0aa;
+  --border: rgba(255, 255, 255, 0.1);
+  --accent: #c2a371;
+  --accent-soft: rgba(194, 163, 113, 0.16);
+  --falu: #c45a4a;
+  --wood: #c4a35a;
+  --sky: #7eb0c4;
+  --gold: #c2a371;
+  --ok: #5cb88a;
+  --ok-soft: rgba(92, 184, 138, 0.14);
+  --warn: #d4a04a;
+  --warn-soft: rgba(212, 160, 74, 0.14);
+  --danger: #d46555;
+  --danger-soft: rgba(212, 101, 85, 0.14);
+  --shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  --radius: 14px;
+  --glass: rgba(28, 33, 30, 0.72);
+  --font-display: var(--font-fraunces), Georgia, serif;
+  --font-sans: var(--font-manrope), var(--font-dm-sans), "Helvetica Neue", sans-serif;
+}
+
+/* Ljust läge (valfritt) */
+[data-theme="light"] {
   --bg: #f3f1eb;
   --bg-accent: #e7eee8;
   --surface: #fffdf8;
@@ -10,6 +39,7 @@
   --border: #d7ddd7;
   --accent: #2f6b4f;
   --accent-soft: #dceadf;
+  --gold: #8b6914;
   --ok: #2f6b4f;
   --ok-soft: #e4f1e8;
   --warn: #a56b16;
@@ -17,9 +47,8 @@
   --danger: #a33b2f;
   --danger-soft: #f8e5e2;
   --shadow: 0 10px 30px rgba(31, 42, 36, 0.06);
-  --radius: 8px;
-  --font-display: var(--font-fraunces), Georgia, serif;
-  --font-sans: var(--font-dm-sans), "Helvetica Neue", sans-serif;
+  --radius: 10px;
+  --glass: rgba(255, 253, 248, 0.85);
 }
 
 @theme inline {
@@ -32,6 +61,10 @@
   --color-border: var(--border);
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
+  --color-falu: var(--falu);
+  --color-wood: var(--wood);
+  --color-sky: var(--sky);
+  --color-gold: var(--gold);
   --color-ok: var(--ok);
   --color-ok-soft: var(--ok-soft);
   --color-warn: var(--warn);
@@ -56,6 +89,12 @@ body {
   color: var(--ink);
   font-family: var(--font-sans);
   background:
+    radial-gradient(ellipse 80% 50% at 20% 0%, rgba(194, 163, 113, 0.08), transparent 50%),
+    linear-gradient(180deg, var(--bg-accent) 0%, var(--bg) 45%, #0e100f 100%);
+}
+
+[data-theme="light"] body {
+  background:
     radial-gradient(circle at top left, rgba(47, 107, 79, 0.08), transparent 28%),
     linear-gradient(180deg, var(--bg-accent) 0%, var(--bg) 40%, #efeae2 100%);
 }
@@ -78,4 +117,36 @@ textarea {
 
 .display {
   font-family: var(--font-display);
+}
+
+.glass {
+  background: var(--glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.wicked-mark {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.45rem;
+  background: linear-gradient(145deg, #d4b896, #c2a371 55%, #9a7d4a);
+  color: #141716;
+  font-weight: 800;
+  font-size: 1.05rem;
+  letter-spacing: -0.04em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

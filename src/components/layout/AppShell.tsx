@@ -3,17 +3,48 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { VatViewProvider } from "@/components/vat/VatViewProvider";
+import { VatViewToggle } from "@/components/vat/VatViewToggle";
 import { useAppStore } from "@/data/store";
+import { formatOrganizationNumber } from "@/lib/format";
 
-const mainNav = [
-  { href: "/dashboard", label: "Översikt" },
-  { href: "/fakturor", label: "Fakturor" },
-  { href: "/skulder", label: "Skulder" },
-  { href: "/moms", label: "Moms" },
-  { href: "/anstallda", label: "Personal" },
-  { href: "/kassaflode", label: "Kassaflöde" },
-  { href: "/byggdagbok", label: "Dagbok" },
-  { href: "/installningar", label: "Inställningar" },
+type NavItem = { href: string; label: string };
+
+const navGroups: { label: string; items: NavItem[] }[] = [
+  {
+    label: "Pengar",
+    items: [
+      { href: "/dashboard", label: "Översikt" },
+      { href: "/overlevnad", label: "Överlevnad" },
+      { href: "/fakturor", label: "Fakturor" },
+      { href: "/skulder", label: "Skulder" },
+      { href: "/bank", label: "Bank" },
+      { href: "/moms", label: "Moms" },
+      { href: "/revisor", label: "Till revisorn" },
+      { href: "/kassaflode", label: "Kassaflöde" },
+    ],
+  },
+  {
+    label: "Jobb",
+    items: [
+      { href: "/kunder", label: "Kunder" },
+      { href: "/projekt", label: "Projekt" },
+      { href: "/offerter", label: "Offerter" },
+      { href: "/byggdagbok", label: "Dagbok" },
+    ],
+  },
+  {
+    label: "Företag",
+    items: [
+      { href: "/anstallda", label: "Personal" },
+      { href: "/fordon", label: "Fordon" },
+      { href: "/lager", label: "Lager" },
+      { href: "/dokument", label: "Dokument" },
+      { href: "/import", label: "Import" },
+      { href: "/simulering", label: "Simulering" },
+      { href: "/installningar", label: "Inställningar" },
+    ],
+  },
 ];
 
 const mobileNav = [
@@ -21,6 +52,27 @@ const mobileNav = [
   { href: "/fakturor", label: "Fakturor" },
   { href: "/skulder", label: "Skulder" },
   { href: "/mer", label: "Mer" },
+];
+
+/** Paths that light up the mobile “Mer” tab. */
+const MER_ACTIVE_PATHS = [
+  "/mer",
+  "/overlevnad",
+  "/kunder",
+  "/projekt",
+  "/offerter",
+  "/fordon",
+  "/lager",
+  "/dokument",
+  "/import",
+  "/simulering",
+  "/bank",
+  "/moms",
+  "/revisor",
+  "/anstallda",
+  "/kassaflode",
+  "/byggdagbok",
+  "/installningar",
 ];
 
 function NavLink({
@@ -35,12 +87,15 @@ function NavLink({
   return (
     <Link
       href={href}
-      className={`flex min-h-11 items-center rounded-[var(--radius)] px-3 py-2 text-sm font-medium transition ${
+      className={`relative flex min-h-11 items-center rounded-xl px-3 py-2 text-sm font-medium transition ${
         active
-          ? "bg-accent text-white"
+          ? "bg-accent-soft text-gold"
           : "text-ink-muted hover:bg-surface-muted hover:text-ink"
       }`}
     >
+      {active ? (
+        <span className="absolute top-1/2 left-0 h-6 w-0.5 -translate-y-1/2 rounded-full bg-gold" />
+      ) : null}
       {label}
     </Link>
   );
@@ -71,81 +126,116 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[240px_1fr]">
-      <aside className="hidden border-r border-border bg-surface/80 p-4 md:flex md:flex-col">
-        <div className="mb-8 px-2">
-          <p className="display text-2xl font-semibold text-ink">Elja</p>
-          <p className="text-sm text-ink-muted">Ekonomipilot</p>
-          <p className="mt-3 text-xs leading-relaxed text-ink-muted">
-            {data.organization.name}
-          </p>
-        </div>
-        <nav className="flex flex-1 flex-col gap-1">
-          {mainNav.map((item) => (
-            <NavLink
-              key={item.href}
-              href={item.href}
-              label={item.label}
-              active={pathname.startsWith(item.href)}
-            />
-          ))}
-        </nav>
-        <button
-          type="button"
-          onClick={() => {
-            logout();
-            router.push("/login");
-          }}
-          className="mt-4 min-h-11 rounded-[var(--radius)] px-3 text-left text-sm text-ink-muted hover:bg-surface-muted"
-        >
-          Logga ut
-        </button>
-      </aside>
-
-      <div className="flex min-h-screen flex-col">
-        <header className="flex items-center justify-between border-b border-border bg-surface/70 px-4 py-3 md:hidden">
-          <div>
-            <p className="display text-xl font-semibold">Elja</p>
-            <p className="text-xs text-ink-muted">{data.organization.name}</p>
+    <VatViewProvider>
+      <div className="min-h-screen md:grid md:grid-cols-[260px_1fr]">
+        <aside className="sticky top-0 z-30 hidden h-screen border-r border-border bg-[#121514]/95 p-4 md:flex md:flex-col">
+          <div className="mb-6 shrink-0 px-2">
+            <div className="flex items-center gap-2.5">
+              <span className="wicked-mark">W</span>
+              <div>
+                <p className="text-[11px] font-semibold tracking-[0.18em] text-gold uppercase">
+                  Wicked Business
+                </p>
+                <p className="text-xs text-ink-muted">Kontrollrum</p>
+              </div>
+            </div>
+            {data.organization.name ? (
+              <p className="mt-4 rounded-xl border border-border bg-surface/40 px-3 py-2 text-xs leading-relaxed text-ink-muted">
+                {data.organization.name}
+                {data.organization.organizationNumber
+                  ? ` · ${formatOrganizationNumber(data.organization.organizationNumber)}`
+                  : ""}
+              </p>
+            ) : null}
+            <div className="mt-3">
+              <VatViewToggle />
+            </div>
           </div>
+          <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain pr-1">
+            {navGroups.map((group) => (
+              <div key={group.label}>
+                <p className="mb-1.5 px-3 text-[10px] font-semibold tracking-[0.16em] text-ink-muted/80 uppercase">
+                  {group.label}
+                </p>
+                <div className="flex flex-col gap-0.5">
+                  {group.items.map((item) => (
+                    <NavLink
+                      key={item.href}
+                      href={item.href}
+                      label={item.label}
+                      active={pathname.startsWith(item.href)}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </nav>
           <button
             type="button"
             onClick={() => {
               logout();
               router.push("/login");
             }}
-            className="min-h-11 rounded-md px-3 text-sm text-ink-muted"
+            className="mt-3 shrink-0 min-h-11 rounded-[var(--radius)] border border-border bg-surface px-3 text-left text-sm font-medium text-ink-muted hover:bg-surface-muted hover:text-ink"
           >
             Logga ut
           </button>
-        </header>
+        </aside>
 
-        <main className="flex-1 px-4 py-6 pb-28 md:px-8 md:pb-8">{children}</main>
+        <div className="flex min-h-screen flex-col">
+          <header className="border-b border-border bg-surface/70 px-4 py-3 md:hidden">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="display text-xl font-semibold">Wicked</p>
+                {data.organization.name ? (
+                  <p className="truncate text-xs text-ink-muted">
+                    {data.organization.name}
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  logout();
+                  router.push("/login");
+                }}
+                className="min-h-11 rounded-md px-3 text-sm text-ink-muted"
+              >
+                Logga ut
+              </button>
+            </div>
+            <div className="mt-2 flex justify-end">
+              <VatViewToggle />
+            </div>
+          </header>
 
-        <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 px-2 py-2 backdrop-blur md:hidden">
-          <div className="grid grid-cols-4 gap-1">
-            {mobileNav.map((item) => {
-              const active =
-                item.href === "/mer"
-                  ? ["/moms", "/anstallda", "/kassaflode", "/byggdagbok", "/installningar", "/mer"].some(
-                      (p) => pathname.startsWith(p),
-                    )
-                  : pathname.startsWith(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`flex min-h-12 flex-col items-center justify-center rounded-[var(--radius)] text-xs font-medium ${
-                    active ? "bg-accent-soft text-accent" : "text-ink-muted"
-                  }`}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
-          </div>
-        </nav>
+          <main className="flex-1 px-4 py-6 pb-28 md:px-8 md:pb-8">
+            {children}
+          </main>
+
+          <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 px-2 py-2 backdrop-blur md:hidden">
+            <div className="grid grid-cols-4 gap-1">
+              {mobileNav.map((item) => {
+                const active =
+                  item.href === "/mer"
+                    ? MER_ACTIVE_PATHS.some((p) => pathname.startsWith(p))
+                    : pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`flex min-h-12 flex-col items-center justify-center rounded-[var(--radius)] text-xs font-medium ${
+                      active ? "bg-accent-soft text-accent" : "text-ink-muted"
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
+        </div>
       </div>
-    </div>
+    </VatViewProvider>
   );
 }

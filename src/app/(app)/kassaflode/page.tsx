@@ -1,29 +1,44 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
+import Link from "next/link";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ForecastDisclaimer } from "@/components/ui/ForecastDisclaimer";
 import {
   Field,
   PrimaryButton,
+  SecondaryButton,
   SelectInput,
   TextInput,
 } from "@/components/ui/FormField";
 import { Money } from "@/components/ui/Money";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAppStore } from "@/data/store";
+import { suggestRecurringFromBank } from "@/lib/bank/recurring";
 import { cashflowTypeLabel, scenarioLabel } from "@/lib/copy";
-import { buildDailyForecast } from "@/lib/forecast";
-import { addDaysIso, formatDateSv, todayIso } from "@/lib/format";
+import { buildDailyForecast, listAutoCashflowItems } from "@/lib/forecast";
+import { addDaysIso, formatDateSv, formatSek, todayIso } from "@/lib/format";
 import type { CashflowEventType, CashflowScenario } from "@/types";
 
+type UpcomingRow = {
+  id: string;
+  date: string;
+  description: string;
+  amount: number;
+  kindLabel: string;
+};
+
 export default function CashflowPage() {
-  const { data, addCashflowEvent } = useAppStore();
+  const { data, addCashflowEvent, removeRecurringCost } = useAppStore();
   const [scenario, setScenario] = useState<CashflowScenario>("forvantat");
   const [date, setDate] = useState(addDaysIso(todayIso(), 7));
   const [type, setType] = useState<CashflowEventType>("manuell");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
+  const [removeRecurringId, setRemoveRecurringId] = useState<string | null>(
+    null,
+  );
 
   const forecast = useMemo(
     () => buildDailyForecast(data, scenario, 90),
@@ -35,13 +50,44 @@ export default function CashflowPage() {
     balance: forecast[days]?.balance ?? data.settings.bankBalance,
   }));
 
-  const upcoming = useMemo(
-    () =>
-      [...data.cashflowEvents]
-        .filter((e) => !e.archivedAt && e.date >= todayIso())
-        .sort((a, b) => a.date.localeCompare(b.date))
-        .slice(0, 20),
-    [data.cashflowEvents],
+  const upcoming = useMemo(() => {
+    const manual: UpcomingRow[] = data.cashflowEvents
+      .filter((e) => !e.archivedAt && e.date >= todayIso())
+      .map((e) => ({
+        id: e.id,
+        date: e.date,
+        description: e.description,
+        amount: e.amount * e.scenarioWeights[scenario],
+        kindLabel: cashflowTypeLabel[e.type],
+      }));
+
+    const auto: UpcomingRow[] = listAutoCashflowItems(data, 90, scenario).map(
+      (item) => ({
+        id: item.id,
+        date: item.date,
+        description: item.description,
+        amount: item.amount,
+        kindLabel:
+          item.source === "kundfaktura"
+            ? "Kundfaktura (auto)"
+            : item.source === "leverantorsskuld"
+              ? "Skuld (auto)"
+              : "Återkommande",
+      }),
+    );
+
+    return [...manual, ...auto]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 30);
+  }, [data, scenario]);
+
+  const activeRecurring = useMemo(
+    () => data.recurringCosts.filter((c) => c.active),
+    [data.recurringCosts],
+  );
+  const bankRecurringSuggestions = useMemo(
+    () => suggestRecurringFromBank(data).length,
+    [data],
   );
 
   function onSubmit(e: FormEvent) {
@@ -111,12 +157,68 @@ export default function CashflowPage() {
       <div className="mt-4">
         <ForecastDisclaimer
           details={[
-            "Försiktigt räknar mer försiktigt med kundbetalningar.",
-            "Optimistiskt antar att pengar kommer in snabbare/säkrare.",
-            "Fasta kostnader räknas in varje månad på angiven dag.",
+            "Öppna kundfakturor läggs in automatiskt som In (på förfallodag, förfallna idag).",
+            "Försiktigt = 50 %, Förväntat = 85 %, Optimistiskt = 100 % av kvarvarande kundfordran.",
+            "Leverantörsskulder / avbetalningar läggs in automatiskt som Ut enligt plan.",
+            "Fasta återkommande kostnader dras varje månad på angiven dag (alltid 100 %).",
+            "Kontosaldo kommer från Bank-import (eller Inställningar).",
           ]}
         />
       </div>
+
+      {bankRecurringSuggestions > 0 ? (
+        <div className="mt-4 rounded-[var(--radius)] border border-warn/30 bg-warn-soft px-4 py-3 text-sm text-ink">
+          <p className="font-medium">
+            {bankRecurringSuggestions} återkommande kostnad
+            {bankRecurringSuggestions === 1 ? "" : "er"} väntar från bankfilen
+          </p>
+          <p className="mt-1 text-ink-muted">
+            Öppna Bank så läggs de in automatiskt i prognosen (du kan ta bort
+            dem här om något inte stämmer).
+          </p>
+          <Link
+            href="/bank"
+            className="mt-2 inline-block font-medium text-accent underline"
+          >
+            Öppna Bank
+          </Link>
+        </div>
+      ) : null}
+
+      {activeRecurring.length > 0 ? (
+        <section className="mt-6">
+          <h2 className="display text-xl font-semibold">
+            Återkommande kostnader
+          </h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            Dras i prognosen varje månad. Ta bort dem som inte ska räknas med.
+          </p>
+          <ul className="mt-3 divide-y divide-border rounded-[var(--radius)] border border-border bg-surface">
+            {activeRecurring.map((c) => (
+              <li
+                key={c.id}
+                className="flex flex-col gap-3 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-ink">{c.name}</p>
+                  <p className="text-xs text-ink-muted">
+                    Den {c.dayOfMonth}:e varje månad
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Money amount={-c.amount} size="sm" tone="danger" />
+                  <SecondaryButton
+                    type="button"
+                    onClick={() => setRemoveRecurringId(c.id)}
+                  >
+                    Ta bort
+                  </SecondaryButton>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section className="mt-8 overflow-x-auto rounded-[var(--radius)] border border-border bg-surface">
         <table className="min-w-full text-sm">
@@ -161,25 +263,34 @@ export default function CashflowPage() {
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <section>
           <h2 className="display text-xl font-semibold">Kommande händelser</h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            Manuella poster plus automatiska kundfakturor och skulder.
+          </p>
           <ul className="mt-3 divide-y divide-border rounded-[var(--radius)] border border-border bg-surface">
-            {upcoming.map((event) => (
-              <li
-                key={event.id}
-                className="flex items-start justify-between gap-3 px-4 py-3"
-              >
-                <div>
-                  <p className="font-medium">{event.description}</p>
-                  <p className="text-sm text-ink-muted">
-                    {formatDateSv(event.date)} ·{" "}
-                    {cashflowTypeLabel[event.type]}
-                  </p>
-                </div>
-                <Money
-                  amount={event.amount}
-                  tone={event.amount < 0 ? "danger" : "ok"}
-                />
+            {upcoming.length === 0 ? (
+              <li className="px-4 py-3 text-sm text-ink-muted">
+                Inga kommande flöden ännu. Skapa kundfakturor eller lägg till en
+                händelse.
               </li>
-            ))}
+            ) : (
+              upcoming.map((event) => (
+                <li
+                  key={event.id}
+                  className="flex items-start justify-between gap-3 px-4 py-3"
+                >
+                  <div>
+                    <p className="font-medium">{event.description}</p>
+                    <p className="text-sm text-ink-muted">
+                      {formatDateSv(event.date)} · {event.kindLabel}
+                    </p>
+                  </div>
+                  <Money
+                    amount={event.amount}
+                    tone={event.amount < 0 ? "danger" : "ok"}
+                  />
+                </li>
+              ))
+            )}
           </ul>
         </section>
 
@@ -223,7 +334,7 @@ export default function CashflowPage() {
               inputMode="decimal"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              placeholder="t.ex. -14500"
+              placeholder="t.ex. -12000"
               required
             />
           </Field>
@@ -235,6 +346,23 @@ export default function CashflowPage() {
           <PrimaryButton type="submit">Spara händelse</PrimaryButton>
         </form>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(removeRecurringId)}
+        title="Ta bort återkommande kostnad?"
+        description={
+          removeRecurringId
+            ? `${activeRecurring.find((c) => c.id === removeRecurringId)?.name ?? "Kostnaden"} (${formatSek(activeRecurring.find((c) => c.id === removeRecurringId)?.amount ?? 0)}) tas bort från prognosen. Du kan lägga till den igen från Bank om den dyker upp som förslag.`
+            : ""
+        }
+        confirmLabel="Ta bort"
+        danger
+        onConfirm={() => {
+          if (removeRecurringId) removeRecurringCost(removeRecurringId);
+          setRemoveRecurringId(null);
+        }}
+        onCancel={() => setRemoveRecurringId(null)}
+      />
     </div>
   );
 }

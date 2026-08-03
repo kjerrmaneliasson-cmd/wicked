@@ -2,6 +2,8 @@
 
 Svensk webbaserad ekonomitjänst för små byggföretag. Gör företagets ekonomi begriplig utan bokföringsspråk.
 
+**Produktvision:** [Wicked Business SRS 1.0](docs/srs/README.md) (kapitel 1–10) — affärssystemets kontrollrum för svenska hantverkare. Elja i detta repo är den webbaserade arbetsytan. Start: [vision](docs/srs/01-vision-produktfilosofi.md) · [roadmap](docs/srs/10-roadmap.md) · [designreferenser](docs/design/).
+
 ## Stack
 
 - Next.js (App Router) + TypeScript strict
@@ -18,9 +20,13 @@ npm run dev
 
 Öppna [http://localhost:3000](http://localhost:3000).
 
-**Demo-inloggning:** `demo@elja.se` / `elja1234`
+Logga in med din e-post, fyll i företaget i onboarding — appen startar tom utan fejkdata. Data sparas i webbläsarens localStorage tills Supabase kopplas.
 
-Data sparas i webbläsarens localStorage tills Supabase kopplas.
+### Fota faktura
+
+På **Ny kundfaktura** och **Ny leverantörsskuld** kan du fota eller ladda upp en faktura. Appen fyller i det den kan och markerar fält som saknas.
+
+Fungerar direkt med lokal OCR. För bättre träffsäkerhet: lägg `OPENAI_API_KEY` i `.env.local` (se `.env.example`) och starta om `npm run dev`.
 
 ## Supabase
 

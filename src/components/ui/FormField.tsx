@@ -61,7 +61,7 @@ export function PrimaryButton({
   return (
     <button
       {...props}
-      className={`inline-flex min-h-11 items-center justify-center rounded-[var(--radius)] bg-accent px-4 py-2.5 text-sm font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+      className={`inline-flex min-h-11 items-center justify-center rounded-[var(--radius)] bg-accent px-4 py-2.5 text-sm font-semibold text-[#141716] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 [data-theme=light]:text-white ${className}`}
     >
       {children}
     </button>

@@ -2,18 +2,78 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
 import { Money } from "@/components/ui/Money";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { SecondaryButton } from "@/components/ui/FormField";
+import {
+  Field,
+  PrimaryButton,
+  SecondaryButton,
+  SelectInput,
+  TextInput,
+} from "@/components/ui/FormField";
 import { StatusBadge, invoiceTone } from "@/components/ui/StatusBadge";
+import { useVatView } from "@/components/vat/VatViewProvider";
 import { useAppStore } from "@/data/store";
 import { invoiceStatusLabel } from "@/lib/copy";
-import { formatDateSv } from "@/lib/format";
+import {
+  calcRotEstimate,
+  resolveTaxMode,
+  ROT_DEDUCTION_RATE,
+  rotStatusLabel,
+  taxModeLabel,
+} from "@/lib/customer-invoice-tax";
+import { parseDiaryLaborExVatFromNotes } from "@/lib/diary-invoice";
+import { formatDateSv, formatPercent, formatSek, todayIso } from "@/lib/format";
+import {
+  displayFromExVat,
+  displayFromIncVat,
+  remainingExVat,
+} from "@/lib/vat-view";
+import type { CustomerInvoiceTaxMode, RotApplicationStatus } from "@/types";
 
 export default function InvoiceDetailPage() {
   const params = useParams<{ id: string }>();
-  const { data } = useAppStore();
+  const {
+    data,
+    recordCustomerInvoicePayment,
+    setCustomerInvoiceTaxMode,
+    setCustomerInvoiceRotLabor,
+  } = useAppStore();
+  const { vatView, vatLabel } = useVatView();
+  const vatRate = data.settings.vatRatePercent || 25;
   const invoice = data.customerInvoices.find((i) => i.id === params.id);
+
+  const [paidAt, setPaidAt] = useState(todayIso());
+  const [amountRaw, setAmountRaw] = useState("");
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [laborRaw, setLaborRaw] = useState("");
+
+  // Om fakturan kom från dagbok: använd "Arbete X kr" som ROT-underlag
+  // (inte hela beloppet som inkluderar material + bil).
+  useEffect(() => {
+    if (!invoice || resolveTaxMode(invoice) !== "rot") return;
+    const fromNotes = parseDiaryLaborExVatFromNotes(invoice.notes);
+    if (fromNotes == null) return;
+    const current = invoice.rotLaborExVat ?? invoice.amountExVat;
+    const looksLikeFullAmount =
+      Math.abs(current - invoice.amountExVat) < 0.02;
+    const missingVat = invoice.vatAmount < 0.01;
+    if (
+      (looksLikeFullAmount && Math.abs(fromNotes - current) > 0.02) ||
+      missingVat
+    ) {
+      setCustomerInvoiceTaxMode(
+        invoice.id,
+        "rot",
+        invoice.rotApplicationStatus ?? "skickad",
+        fromNotes,
+      );
+      setLaborRaw("");
+    }
+  }, [invoice, setCustomerInvoiceTaxMode]);
 
   if (!invoice) {
     return (
@@ -33,6 +93,16 @@ export default function InvoiceDetailPage() {
   const payments = data.customerInvoicePayments.filter(
     (p) => p.invoiceId === invoice.id,
   );
+  const taxMode = resolveTaxMode(invoice);
+  const rot = taxMode === "rot" ? calcRotEstimate(invoice) : null;
+  const laborDisplay =
+    laborRaw ||
+    String(invoice.rotLaborExVat ?? invoice.amountExVat).replace(".", ",");
+  const canPay =
+    !invoice.archivedAt &&
+    !invoice.voidedAt &&
+    invoice.status !== "betald" &&
+    invoice.remainingAmount > 0;
 
   const rows = [
     ["Kund", customer],
@@ -42,6 +112,40 @@ export default function InvoiceDetailPage() {
     ["Förfallodatum", formatDateSv(invoice.dueDate)],
     ["Anteckningar", invoice.notes || "—"],
   ];
+
+  function onRegisterPayment(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setInfo("");
+    if (!invoice) return;
+
+    const raw = amountRaw.trim()
+      ? Number(amountRaw.replace(/\s/g, "").replace(",", "."))
+      : invoice.remainingAmount;
+
+    if (!Number.isFinite(raw) || raw <= 0) {
+      setError("Ange ett giltigt belopp.");
+      return;
+    }
+    if (!paidAt) {
+      setError("Ange betaldatum.");
+      return;
+    }
+
+    recordCustomerInvoicePayment({
+      invoiceId: invoice.id,
+      amount: raw,
+      paidAt,
+      notes: notes.trim() || undefined,
+    });
+    setAmountRaw("");
+    setNotes("");
+    setInfo(
+      raw >= invoice.remainingAmount - 0.009
+        ? "Fakturan är nu markerad som betald."
+        : `Delbetalning registrerad (${formatSek(raw)}).`,
+    );
+  }
 
   return (
     <div>
@@ -55,25 +159,171 @@ export default function InvoiceDetailPage() {
         }
       />
 
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap gap-2">
         <StatusBadge
           label={invoiceStatusLabel[invoice.status]}
           tone={invoiceTone(invoice.status)}
         />
+        {resolveTaxMode(invoice) === "reverse_charge" ? (
+          <StatusBadge label="Omvänd moms" tone="neutral" />
+        ) : null}
+        {resolveTaxMode(invoice) === "rot" ? (
+          <StatusBadge
+            label={rotStatusLabel(invoice.rotApplicationStatus)}
+            tone="warn"
+          />
+        ) : null}
       </div>
+
+      <section className="mb-5 rounded-[var(--radius)] border border-border bg-surface p-4 md:p-5">
+        <h2 className="text-sm font-semibold text-ink">Moms / ROT</h2>
+        <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+          Omvänd moms = B2B. ROT = privatperson — ca{" "}
+          {formatPercent(ROT_DEDUCTION_RATE * 100)} av{" "}
+          <span className="text-ink">arbetskostnaden</span> kan sökas. Material
+          räknas inte.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Field label="Läge">
+            <SelectInput
+              value={taxMode}
+              onChange={(e) => {
+                const mode = e.target.value as CustomerInvoiceTaxMode;
+                setLaborRaw("");
+                const fromNotes = parseDiaryLaborExVatFromNotes(invoice.notes);
+                setCustomerInvoiceTaxMode(
+                  invoice.id,
+                  mode,
+                  mode === "rot"
+                    ? (invoice.rotApplicationStatus ?? "skickad")
+                    : null,
+                  mode === "rot"
+                    ? (fromNotes ?? invoice.amountExVat)
+                    : null,
+                );
+              }}
+            >
+              <option value="standard">Vanlig moms</option>
+              <option value="reverse_charge">Omvänd moms (B2B)</option>
+              <option value="rot">ROT (privatperson)</option>
+            </SelectInput>
+          </Field>
+          {taxMode === "rot" ? (
+            <Field label="ROT-ansökan">
+              <SelectInput
+                value={invoice.rotApplicationStatus ?? "skickad"}
+                onChange={(e) =>
+                  setCustomerInvoiceTaxMode(
+                    invoice.id,
+                    "rot",
+                    e.target.value as RotApplicationStatus,
+                  )
+                }
+              >
+                <option value="ej_skickad">Ej skickad</option>
+                <option value="skickad">Skickad</option>
+                <option value="beviljad">Beviljad</option>
+                <option value="avslagen">Avslagen</option>
+              </SelectInput>
+            </Field>
+          ) : null}
+        </div>
+
+        {taxMode === "rot" && rot ? (
+          <div className="mt-4 space-y-3 border-t border-border pt-4">
+            <Field
+              label="Arbetskostnad exkl. moms (ROT-underlag)"
+              hint="Ange bara arbetskraft. Lämna = hela fakturabeloppet räknas som arbete."
+            >
+              <TextInput
+                inputMode="decimal"
+                value={laborDisplay}
+                onChange={(e) => setLaborRaw(e.target.value)}
+                onBlur={() => {
+                  const n = Number(
+                    (laborRaw || laborDisplay).replace(",", "."),
+                  );
+                  if (Number.isNaN(n) || n < 0) return;
+                  setCustomerInvoiceRotLabor(invoice.id, n);
+                  setLaborRaw("");
+                }}
+              />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-border bg-black/15 px-3 py-3">
+                <p className="text-[11px] text-ink-muted uppercase tracking-wide">
+                  Arbete
+                </p>
+                <Money amount={rot.laborExVat} size="md" />
+              </div>
+              <div className="rounded-xl border border-warn/30 bg-warn-soft/40 px-3 py-3">
+                <p className="text-[11px] text-ink-muted uppercase tracking-wide">
+                  Eventuellt ROT ({formatPercent(ROT_DEDUCTION_RATE * 100)})
+                </p>
+                <Money amount={rot.estimatedDeduction} size="md" tone="warn" />
+              </div>
+              <div className="rounded-xl border border-border bg-black/15 px-3 py-3">
+                <p className="text-[11px] text-ink-muted uppercase tracking-wide">
+                  Material (ej ROT)
+                </p>
+                <Money amount={rot.materialsExVat} size="md" />
+              </div>
+            </div>
+            <p className="text-xs leading-relaxed text-ink-muted">
+              Uppskattning — inte beslut från Skatteverket. Om ni söker åt
+              kunden: ca {formatSek(rot.estimatedDeduction)} kan begäras på
+              arbetskostnaden {formatSek(rot.laborExVat)}.
+            </p>
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-ink-muted">
+            Nuvarande: {taxModeLabel(taxMode)}
+            {taxMode === "reverse_charge"
+              ? " — ingen moms på fakturan."
+              : " — moms läggs på fakturan."}
+          </p>
+        )}
+      </section>
 
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-[var(--radius)] border border-border bg-surface p-4">
-          <p className="text-sm text-ink-muted">Exklusive moms</p>
-          <Money amount={invoice.amountExVat} size="lg" />
+          <p className="text-sm text-ink-muted">
+            Belopp {invoice.reverseCharge ? "exkl. moms" : vatLabel}
+          </p>
+          <Money
+            amount={displayFromExVat(
+              invoice.amountExVat,
+              vatView,
+              vatRate,
+              invoice.reverseCharge,
+            )}
+            size="lg"
+          />
         </div>
         <div className="rounded-[var(--radius)] border border-border bg-surface p-4">
-          <p className="text-sm text-ink-muted">Moms</p>
+          <p className="text-sm text-ink-muted">
+            {invoice.reverseCharge ? "Moms på fakturan" : "Moms"}
+          </p>
           <Money amount={invoice.vatAmount} size="lg" />
         </div>
         <div className="rounded-[var(--radius)] border border-border bg-surface p-4">
-          <p className="text-sm text-ink-muted">Kvar att få</p>
-          <Money amount={invoice.remainingAmount} size="lg" tone="warn" />
+          <p className="text-sm text-ink-muted">
+            Kvar att få{" "}
+            {invoice.reverseCharge ? "exkl. moms" : vatLabel}
+          </p>
+          <Money
+            amount={
+              invoice.reverseCharge || vatView === "ex"
+                ? remainingExVat(invoice)
+                : displayFromIncVat(
+                    invoice.remainingAmount,
+                    vatView,
+                    vatRate,
+                  )
+            }
+            size="lg"
+            tone="warn"
+          />
         </div>
       </div>
 
@@ -88,6 +338,69 @@ export default function InvoiceDetailPage() {
           </div>
         ))}
       </dl>
+
+      {canPay ? (
+        <section className="mt-6 rounded-[var(--radius)] border border-accent/30 bg-accent-soft/20 p-5">
+          <h2 className="display text-xl font-semibold">Registrera betalning</h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            Bankimporten markerar inte fakturan automatiskt. Registrera här,
+            eller bekräfta en matchning under Bank.
+          </p>
+          <form onSubmit={onRegisterPayment} className="mt-4 space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Betaldatum">
+                <TextInput
+                  type="date"
+                  value={paidAt}
+                  onChange={(e) => setPaidAt(e.target.value)}
+                  required
+                />
+              </Field>
+              <Field
+                label="Belopp (kr)"
+                hint={`Lämna tomt för hela kvarvarande beloppet (${formatSek(invoice.remainingAmount)})`}
+              >
+                <TextInput
+                  inputMode="decimal"
+                  value={amountRaw}
+                  onChange={(e) => setAmountRaw(e.target.value)}
+                  placeholder={String(Math.round(invoice.remainingAmount))}
+                />
+              </Field>
+            </div>
+            <Field label="Anteckning (valfritt)">
+              <TextInput
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="t.ex. Swish / bankgiro"
+              />
+            </Field>
+            {error ? (
+              <p className="text-sm text-danger" role="alert">
+                {error}
+              </p>
+            ) : null}
+            {info ? (
+              <p className="text-sm text-ok" role="status">
+                {info}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <PrimaryButton type="submit">
+                Markera som betald
+              </PrimaryButton>
+              <SecondaryButton
+                type="button"
+                onClick={() => {
+                  setAmountRaw(String(Math.round(invoice.remainingAmount)));
+                }}
+              >
+                Fyll i hela beloppet
+              </SecondaryButton>
+            </div>
+          </form>
+        </section>
+      ) : null}
 
       <section className="mt-6">
         <h2 className="display text-xl font-semibold">Inbetalningar</h2>

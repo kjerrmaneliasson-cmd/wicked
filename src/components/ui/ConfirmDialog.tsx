@@ -1,6 +1,7 @@
 "use client";
 
 import { PrimaryButton, SecondaryButton } from "@/components/ui/FormField";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 
 export function ConfirmDialog({
   open,
@@ -19,11 +20,13 @@ export function ConfirmDialog({
   onCancel: () => void;
   danger?: boolean;
 }) {
+  useBodyScrollLock(open);
+
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-4 sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden overscroll-none bg-ink/40 p-4 sm:items-center"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-title"
