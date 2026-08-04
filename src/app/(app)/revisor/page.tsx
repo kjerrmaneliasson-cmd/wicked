@@ -576,9 +576,11 @@ export default function AccountantPage() {
                     {formatSekExact(i.vatAmount)}
                   </td>
                   <td className="px-3 py-2.5">
-                    {i.taxMode === "rot" ? (
+                    {i.taxMode === "rot" || i.taxMode === "rut" ? (
                       <StatusBadge
-                        label={i.rotLabel ?? "ROT"}
+                        label={
+                          i.rotLabel ?? (i.taxMode === "rut" ? "RUT" : "ROT")
+                        }
                         tone="warn"
                       />
                     ) : i.reverseCharge ? (

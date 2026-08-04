@@ -10,6 +10,7 @@ import {
   SelectInput,
   TextInput,
 } from "@/components/ui/FormField";
+import { HdhPromo } from "@/components/hdh/HdhPromo";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAppStore } from "@/data/store";
 import {
@@ -55,6 +56,12 @@ export default function SettingsPage() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmRates, setConfirmRates] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [auditQuery, setAuditQuery] = useState("");
+  const [auditSort, setAuditSort] = useState<
+    "newest" | "oldest" | "user" | "type"
+  >("newest");
+  const [auditPage, setAuditPage] = useState(0);
+  const AUDIT_PAGE_SIZE = 30;
 
   useEffect(() => {
     const saved = localStorage.getItem("wicked-theme");
@@ -78,6 +85,56 @@ export default function SettingsPage() {
       available,
     };
   }, [hasCredit, creditLimit, creditAvailable]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditQuery.trim().toLowerCase();
+    let list = data.auditLogs;
+    if (q) {
+      list = list.filter((log) => {
+        const hay = [
+          log.changeType,
+          log.userName,
+          log.valueBefore,
+          log.valueAfter,
+          log.entityType,
+          log.entityId,
+          formatDateSv(log.createdAt.slice(0, 10)),
+          log.createdAt,
+        ]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      });
+    }
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (auditSort === "newest") {
+        return b.createdAt.localeCompare(a.createdAt);
+      }
+      if (auditSort === "oldest") {
+        return a.createdAt.localeCompare(b.createdAt);
+      }
+      if (auditSort === "user") {
+        const byUser = a.userName.localeCompare(b.userName, "sv");
+        return byUser !== 0
+          ? byUser
+          : b.createdAt.localeCompare(a.createdAt);
+      }
+      const byType = a.changeType.localeCompare(b.changeType, "sv");
+      return byType !== 0 ? byType : b.createdAt.localeCompare(a.createdAt);
+    });
+    return sorted;
+  }, [data.auditLogs, auditQuery, auditSort]);
+
+  const auditPageCount = Math.max(
+    1,
+    Math.ceil(filteredAuditLogs.length / AUDIT_PAGE_SIZE),
+  );
+  const safeAuditPage = Math.min(auditPage, auditPageCount - 1);
+  const pagedAuditLogs = filteredAuditLogs.slice(
+    safeAuditPage * AUDIT_PAGE_SIZE,
+    safeAuditPage * AUDIT_PAGE_SIZE + AUDIT_PAGE_SIZE,
+  );
 
   function parseAll() {
     const limit = parseSekInput(creditLimit);
@@ -133,13 +190,13 @@ export default function SettingsPage() {
   }
 
   return (
-    <div>
+    <div className="min-w-0 max-w-full overflow-x-clip">
       <PageHeader
         title="Inställningar"
         description="Här styr du kontosaldo, byggkredit, satser, tema, roller och HDH."
       />
 
-      <section className="mb-6 max-w-2xl space-y-4 rounded-[var(--radius)] border border-border bg-surface p-5">
+      <section className="mb-6 max-w-2xl space-y-4 overflow-hidden rounded-[var(--radius)] border border-border bg-surface p-5">
         <h2 className="display text-xl font-semibold">Wicked · företag & säkerhet</h2>
         <Field label="Organisationsnummer">
           <TextInput
@@ -229,46 +286,51 @@ export default function SettingsPage() {
             Lagerbyggnad (pixel)
           </label>
         </div>
-        <fieldset className="rounded-[var(--radius)] border border-border p-3">
-          <legend className="px-1 text-sm font-medium">HDH (valfritt)</legend>
-          <p className="mb-2 text-xs text-ink-muted">
-            HDH krävs aldrig. Automatisk synk kommer i en senare version — idag
-            sparas bara dina önskemål.
-          </p>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={Boolean(data.organization.hdhEnabled)}
-              onChange={(e) =>
-                updateOrganization({ hdhEnabled: e.target.checked })
-              }
-            />
-            Jag använder HDH
-          </label>
-          {data.organization.hdhEnabled ? (
-            <div className="mt-2 space-y-1 text-sm">
-              {(
-                [
-                  ["hdhSyncCustomers", "Vill synka kunder (kommande)"],
-                  ["hdhSyncProjects", "Vill synka projekt (kommande)"],
-                  ["hdhSyncQuotes", "Vill synka offerter (kommande)"],
-                  ["hdhSyncDocuments", "Vill synka dokument (kommande)"],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(data.organization[key])}
-                    onChange={(e) =>
-                      updateOrganization({ [key]: e.target.checked })
-                    }
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          ) : null}
-        </fieldset>
+        <div className="space-y-3">
+          <HdhPromo variant="settings" />
+          <fieldset className="rounded-[var(--radius)] border border-border p-3">
+            <legend className="px-1 text-sm font-medium">
+              HDH-koppling (valfritt)
+            </legend>
+            <p className="mb-2 text-xs text-ink-muted">
+              HDH krävs aldrig. Automatisk synk kommer senare — idag sparas bara
+              dina önskemål.
+            </p>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={Boolean(data.organization.hdhEnabled)}
+                onChange={(e) =>
+                  updateOrganization({ hdhEnabled: e.target.checked })
+                }
+              />
+              Jag använder HDH / Hitta din hantverkare
+            </label>
+            {data.organization.hdhEnabled ? (
+              <div className="mt-2 space-y-1 text-sm">
+                {(
+                  [
+                    ["hdhSyncCustomers", "Vill synka kunder (kommande)"],
+                    ["hdhSyncProjects", "Vill synka projekt (kommande)"],
+                    ["hdhSyncQuotes", "Vill synka offerter (kommande)"],
+                    ["hdhSyncDocuments", "Vill synka dokument (kommande)"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(data.organization[key])}
+                      onChange={(e) =>
+                        updateOrganization({ [key]: e.target.checked })
+                      }
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            ) : null}
+          </fieldset>
+        </div>
       </section>
 
       <form
@@ -414,19 +476,100 @@ export default function SettingsPage() {
         <p className="mt-1 text-sm text-ink-muted">
           Viktiga ändringar loggas. Ekonomiska poster raderas inte permanent.
         </p>
-        <ul className="mt-3 divide-y divide-border rounded-[var(--radius)] border border-border bg-surface">
-          {data.auditLogs.map((log) => (
-            <li key={log.id} className="px-4 py-3 text-sm">
-              <p className="font-medium text-ink">{log.changeType}</p>
-              <p className="text-ink-muted">
-                {formatDateSv(log.createdAt.slice(0, 10))} · {log.userName}
-              </p>
-              <p className="mt-1 text-ink-muted">
-                Före: {log.valueBefore} → Efter: {log.valueAfter}
-              </p>
-            </li>
-          ))}
-        </ul>
+
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="min-w-0 flex-1">
+            <Field label="Sök">
+              <TextInput
+                type="search"
+                value={auditQuery}
+                onChange={(e) => {
+                  setAuditQuery(e.target.value);
+                  setAuditPage(0);
+                }}
+                placeholder="Ändring, användare, värde…"
+                aria-label="Sök i historik"
+              />
+            </Field>
+          </div>
+          <div className="sm:w-52">
+            <Field label="Sortera">
+              <SelectInput
+                value={auditSort}
+                onChange={(e) => {
+                  setAuditSort(
+                    e.target.value as "newest" | "oldest" | "user" | "type",
+                  );
+                  setAuditPage(0);
+                }}
+                aria-label="Sortera historik"
+              >
+                <option value="newest">Nyast först</option>
+                <option value="oldest">Äldst först</option>
+                <option value="user">Användare A–Ö</option>
+                <option value="type">Ändringstyp A–Ö</option>
+              </SelectInput>
+            </Field>
+          </div>
+        </div>
+
+        <p className="mt-2 text-xs text-ink-muted">
+          {filteredAuditLogs.length === 0
+            ? "Inga poster"
+            : `Visar ${safeAuditPage * AUDIT_PAGE_SIZE + 1}–${Math.min(
+                (safeAuditPage + 1) * AUDIT_PAGE_SIZE,
+                filteredAuditLogs.length,
+              )} av ${filteredAuditLogs.length}`}
+          {auditQuery.trim()
+            ? ` (filtrerat från ${data.auditLogs.length})`
+            : null}
+        </p>
+
+        {pagedAuditLogs.length === 0 ? (
+          <p className="mt-3 rounded-[var(--radius)] border border-border bg-surface px-4 py-3 text-sm text-ink-muted">
+            {data.auditLogs.length === 0
+              ? "Ingen historik ännu."
+              : "Inga poster matchar sökningen."}
+          </p>
+        ) : (
+          <ul className="mt-3 divide-y divide-border rounded-[var(--radius)] border border-border bg-surface">
+            {pagedAuditLogs.map((log) => (
+              <li key={log.id} className="px-4 py-3 text-sm">
+                <p className="font-medium text-ink">{log.changeType}</p>
+                <p className="text-ink-muted">
+                  {formatDateSv(log.createdAt.slice(0, 10))} · {log.userName}
+                </p>
+                <p className="mt-1 text-ink-muted">
+                  Före: {log.valueBefore} → Efter: {log.valueAfter}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {filteredAuditLogs.length > AUDIT_PAGE_SIZE ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <SecondaryButton
+              type="button"
+              disabled={safeAuditPage <= 0}
+              onClick={() => setAuditPage((p) => Math.max(0, p - 1))}
+            >
+              Föregående
+            </SecondaryButton>
+            <p className="text-sm text-ink-muted">
+              Sida {safeAuditPage + 1} av {auditPageCount}
+            </p>
+            <SecondaryButton
+              type="button"
+              disabled={safeAuditPage >= auditPageCount - 1}
+              onClick={() =>
+                setAuditPage((p) => Math.min(auditPageCount - 1, p + 1))
+              }
+            >
+              Nästa
+            </SecondaryButton>
+          </div>
+        ) : null}
       </section>
 
       <section className="mt-8 rounded-[var(--radius)] border border-border bg-surface p-5">

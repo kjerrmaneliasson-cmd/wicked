@@ -21,7 +21,12 @@ import { useAppStore } from "@/data/store";
 import type { DiaryProjectSummary } from "@/lib/diary-invoice";
 import { addDaysIso, todayIso } from "@/lib/format";
 import type { InvoiceScanResult } from "@/lib/invoice-scan";
-import { ROT_DEDUCTION_RATE } from "@/lib/customer-invoice-tax";
+import {
+  deductionRateForMode,
+  isPrivateDeductionMode,
+  ROT_DEDUCTION_RATE,
+  RUT_DEDUCTION_RATE,
+} from "@/lib/customer-invoice-tax";
 import { formatPercent, formatSek } from "@/lib/format";
 import type { CustomerInvoiceTaxMode, InvoiceStatus } from "@/types";
 
@@ -49,11 +54,13 @@ export default function NewInvoicePage() {
   const [missingFields, setMissingFields] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [diaryImportNote, setDiaryImportNote] = useState("");
+  const [diaryWorkLogIds, setDiaryWorkLogIds] = useState<string[]>([]);
 
   function applyDiaryProject(summary: DiaryProjectSummary, diaryNotes: string) {
     setError("");
+    setDiaryWorkLogIds(summary.workLogIds);
     setDiaryImportNote(
-      `Hämtade ${summary.projectName} från byggdagboken (${summary.totalExVat.toLocaleString("sv-SE")} kr exkl. moms). Arbete ${summary.laborExVat.toLocaleString("sv-SE")} kr = ROT-underlag.`,
+      `Hämtade ${summary.logCount} ofakturerade poster från ${summary.projectName} (${summary.totalExVat.toLocaleString("sv-SE")} kr exkl. moms). Arbete ${summary.laborExVat.toLocaleString("sv-SE")} kr = ROT-underlag.`,
     );
     setProjectId(summary.projectId);
     setNewProjectName("");
@@ -145,28 +152,36 @@ export default function NewInvoicePage() {
       return;
     }
 
-    addCustomerInvoice({
-      customerId: resolvedCustomerId,
-      projectId: resolvedProjectId,
-      invoiceNumber: invoiceNumber.trim(),
-      invoiceDate,
-      dueDate,
-      amountExVat: amount,
-      reverseCharge,
-      taxMode,
-      rotApplicationStatus: taxMode === "rot" ? "skickad" : null,
-      rotLaborExVat:
-        taxMode === "rot"
+    addCustomerInvoice(
+      {
+        customerId: resolvedCustomerId,
+        projectId: resolvedProjectId,
+        invoiceNumber: invoiceNumber.trim(),
+        invoiceDate,
+        dueDate,
+        amountExVat: amount,
+        reverseCharge,
+        taxMode,
+        rotApplicationStatus: isPrivateDeductionMode(taxMode)
+          ? "skickad"
+          : null,
+        rotLaborExVat: isPrivateDeductionMode(taxMode)
           ? (() => {
               const labor = Number(
                 (rotLaborExVat || String(amount)).replace(",", "."),
               );
-              return Number.isNaN(labor) ? amount : Math.min(amount, Math.max(0, labor));
+              return Number.isNaN(labor)
+                ? amount
+                : Math.min(amount, Math.max(0, labor));
             })()
           : null,
-      status,
-      notes: notes.trim() || undefined,
-    });
+        status,
+        notes: notes.trim() || undefined,
+      },
+      diaryWorkLogIds.length > 0
+        ? { workLogIds: diaryWorkLogIds }
+        : undefined,
+    );
     router.push("/fakturor");
   }
 
@@ -176,14 +191,15 @@ export default function NewInvoicePage() {
   const previewVat = reverseCharge ? 0 : amountValue * (vatRate / 100);
   const previewTotal = amountValue + previewVat;
   const previewRotLabor = (() => {
-    if (taxMode !== "rot" || amountValue <= 0) return 0;
+    if (!isPrivateDeductionMode(taxMode) || amountValue <= 0) return 0;
     const raw = rotLaborExVat.trim()
       ? Number(rotLaborExVat.replace(",", "."))
       : amountValue;
     if (Number.isNaN(raw)) return amountValue;
     return Math.min(amountValue, Math.max(0, raw));
   })();
-  const previewRot = Math.round(previewRotLabor * ROT_DEDUCTION_RATE * 100) / 100;
+  const deductionRate = deductionRateForMode(taxMode);
+  const previewRot = Math.round(previewRotLabor * deductionRate * 100) / 100;
 
   return (
     <div>
@@ -388,8 +404,8 @@ export default function NewInvoicePage() {
         </Field>
 
         <Field
-          label="Moms / ROT"
-          hint="Omvänd = B2B. ROT = privatperson — ca 30 % av arbetskostnaden kan sökas."
+          label="Moms / ROT / RUT"
+          hint={`Omvänd = B2B. ROT ≈ ${formatPercent(ROT_DEDUCTION_RATE * 100)} och RUT ≈ ${formatPercent(RUT_DEDUCTION_RATE * 100)} av arbetskostnaden (privatperson).`}
         >
           <SelectInput
             value={taxMode}
@@ -399,11 +415,12 @@ export default function NewInvoicePage() {
           >
             <option value="reverse_charge">Omvänd moms (B2B)</option>
             <option value="rot">ROT (privatperson)</option>
+            <option value="rut">RUT (privatperson)</option>
             <option value="standard">Vanlig moms</option>
           </SelectInput>
         </Field>
 
-        {taxMode === "rot" ? (
+        {isPrivateDeductionMode(taxMode) ? (
           <Field
             label="Arbetskostnad exkl. moms"
             hint="Bara arbetskraft. Tomt = hela beloppet räknas som arbete."
@@ -427,12 +444,12 @@ export default function NewInvoicePage() {
                 </span>{" "}
                 (ingen moms på fakturan)
               </>
-            ) : taxMode === "rot" ? (
+            ) : isPrivateDeductionMode(taxMode) ? (
               <>
                 Moms {formatSek(previewVat)} · Totalt {formatSek(previewTotal)}
                 {" · "}
-                Eventuellt ROT (
-                {formatPercent(ROT_DEDUCTION_RATE * 100)} av arbete):{" "}
+                Eventuellt {taxMode === "rut" ? "RUT" : "ROT"} (
+                {formatPercent(deductionRate * 100)} av arbete):{" "}
                 <span className="font-medium text-warn">
                   {formatSek(previewRot)}
                 </span>

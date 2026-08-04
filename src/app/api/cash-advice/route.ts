@@ -17,6 +17,9 @@ const summarySchema = z.object({
   creditAvailable: z.number(),
   creditUsed: z.number(),
   vatToReserve: z.number(),
+  wagesNetToPay: z.number().optional(),
+  wagesGross: z.number().optional(),
+  staffPayrollToCover: z.number().optional(),
   employerAndTaxToReserve: z.number(),
   vacationProvision: z.number(),
   overdueSupplierDebt: z.number(),
@@ -108,7 +111,7 @@ CashTip = { id, priority, title, body, href?, hrefLabel? }`;
     lokalaTipsSomUtgangspunkt: localTips,
     fragaFranAnvandaren: question || null,
     notering:
-      "customerReceivables och overdueCustomerInvoices är exklusive moms. freeMoney = kontosaldo − moms/personal/semester − hela leverantörsskulden (utan outnyttjad kredit). freeMoneyIfCustomersPay inkluderar kvarvarande kundfakturabelopp.",
+      "customerReceivables och overdueCustomerInvoices är exklusive moms. freeMoney = kontosaldo − moms − nettolön − AG/skatt/semester − hela leverantörsskulden (utan outnyttjad kredit). staffPayrollToCover = lön+AG+semester. freeMoneyIfCustomersPay inkluderar kvarvarande kundfakturabelopp.",
   };
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {

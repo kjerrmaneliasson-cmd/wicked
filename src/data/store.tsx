@@ -19,6 +19,7 @@ import {
 import {
   applyCustomerInvoiceRotLabor,
   applyCustomerInvoiceTaxMode,
+  isPrivateDeductionMode,
   normalizeInvoiceTaxFields,
   resolveTaxMode,
 } from "@/lib/customer-invoice-tax";
@@ -129,8 +130,14 @@ interface AppStoreValue {
       | "archivedAt"
       | "voidedAt"
     >,
+    options?: { workLogIds?: string[] },
   ) => void;
   archiveCustomerInvoice: (id: string) => void;
+  restoreCustomerInvoice: (id: string) => void;
+  updateCustomerInvoice: (
+    id: string,
+    patch: Partial<Pick<CustomerInvoice, "invoiceDate" | "dueDate" | "notes">>,
+  ) => void;
   /** Sätt omvänd moms på en eller flera kundfakturor och rensa momsunderlag. */
   applyCustomerInvoiceReverseCharge: (invoiceIds?: string[]) => void;
   setCustomerInvoiceTaxMode: (
@@ -353,6 +360,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               employeeId: l.employeeId ?? null,
               hourlyRateExVat: l.hourlyRateExVat ?? 0,
               materialsCostExVat: l.materialsCostExVat ?? 0,
+              customerInvoiceId: l.customerInvoiceId ?? null,
             })),
             customerInvoices: (parsed.customerInvoices ?? []).map((i) =>
               normalizeInvoiceTaxFields({
@@ -570,6 +578,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         | "archivedAt"
         | "voidedAt"
       >,
+      options?: { workLogIds?: string[] },
     ) => {
       setData((current) => {
         const taxMode: CustomerInvoiceTaxMode =
@@ -585,14 +594,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           ...input,
           taxMode,
           reverseCharge,
-          rotApplicationStatus:
-            taxMode === "rot"
-              ? (input.rotApplicationStatus ?? "skickad")
-              : null,
-          rotLaborExVat:
-            taxMode === "rot"
-              ? (input.rotLaborExVat ?? input.amountExVat)
-              : null,
+          rotApplicationStatus: isPrivateDeductionMode(taxMode)
+            ? (input.rotApplicationStatus ?? "skickad")
+            : null,
+          rotLaborExVat: isPrivateDeductionMode(taxMode)
+            ? (input.rotLaborExVat ?? input.amountExVat)
+            : null,
           id: createId("inv"),
           organizationId: current.organization.id,
           vatAmount,
@@ -600,9 +607,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           paidAmount: isPaid ? amountIncVat : 0,
           remainingAmount: isPaid ? 0 : amountIncVat,
         };
+        const workLogIds = new Set(options?.workLogIds ?? []);
         let next: AppData = {
           ...current,
           customerInvoices: [invoice, ...current.customerInvoices],
+          workLogs:
+            workLogIds.size > 0
+              ? current.workLogs.map((log) =>
+                  workLogIds.has(log.id)
+                    ? { ...log, customerInvoiceId: invoice.id }
+                    : log,
+                )
+              : current.workLogs,
           vatEntries: reverseCharge
             ? current.vatEntries
             : [
@@ -684,10 +700,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           entityType: "customer_invoice",
           entityId: invoiceId,
           valueBefore: before ? resolveTaxMode(before) : "—",
-          valueAfter:
-            mode === "rot"
-              ? `rot:${rotStatus ?? "skickad"}`
-              : mode,
+          valueAfter: isPrivateDeductionMode(mode)
+            ? `${mode}:${rotStatus ?? "skickad"}`
+            : mode,
         });
         persist(updated);
         return updated;
@@ -728,6 +743,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         customerInvoices: current.customerInvoices.map((i) =>
           i.id === id ? { ...i, archivedAt: today } : i,
         ),
+        // Frigör dagboksposter så de kan faktureras igen.
+        workLogs: current.workLogs.map((log) =>
+          log.customerInvoiceId === id
+            ? { ...log, customerInvoiceId: null }
+            : log,
+        ),
         // Rensa kopplat momsunderlag så fria pengar inte fortsätter belasta.
         vatEntries: inv
           ? current.vatEntries.map((entry) =>
@@ -750,6 +771,88 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       return next;
     });
   }, []);
+
+  const restoreCustomerInvoice = useCallback((id: string) => {
+    setData((current) => {
+      const inv = current.customerInvoices.find((i) => i.id === id);
+      if (!inv?.archivedAt) return current;
+      let next: AppData = {
+        ...current,
+        customerInvoices: current.customerInvoices.map((i) =>
+          i.id === id ? { ...i, archivedAt: null } : i,
+        ),
+      };
+      next = pushAudit(next, {
+        changeType: "återställde kundfaktura",
+        entityType: "customer_invoice",
+        entityId: id,
+        valueBefore: "arkiverad",
+        valueAfter: "aktiv",
+      });
+      persist(next);
+      return next;
+    });
+  }, []);
+
+  const updateCustomerInvoice = useCallback(
+    (
+      id: string,
+      patch: Partial<Pick<CustomerInvoice, "invoiceDate" | "dueDate" | "notes">>,
+    ) => {
+      setData((current) => {
+        const prev = current.customerInvoices.find((i) => i.id === id);
+        if (!prev) return current;
+
+        const invoiceDate = patch.invoiceDate ?? prev.invoiceDate;
+        const dueDate = patch.dueDate ?? prev.dueDate;
+        if (dueDate < invoiceDate) return current;
+
+        let next: AppData = {
+          ...current,
+          customerInvoices: current.customerInvoices.map((i) =>
+            i.id === id ? { ...i, ...patch } : i,
+          ),
+        };
+
+        if (patch.invoiceDate && patch.invoiceDate !== prev.invoiceDate) {
+          next = {
+            ...next,
+            vatEntries: next.vatEntries.map((entry) =>
+              !entry.archivedAt &&
+              entry.kind === "utgaende" &&
+              vatEntryMatchesInvoice(entry, prev.invoiceNumber)
+                ? { ...entry, date: patch.invoiceDate! }
+                : entry,
+            ),
+          };
+        }
+
+        const before = [
+          patch.invoiceDate != null ? prev.invoiceDate : null,
+          patch.dueDate != null ? prev.dueDate : null,
+        ]
+          .filter(Boolean)
+          .join(" / ");
+        const after = [
+          patch.invoiceDate != null ? patch.invoiceDate : null,
+          patch.dueDate != null ? patch.dueDate : null,
+        ]
+          .filter(Boolean)
+          .join(" / ");
+
+        next = pushAudit(next, {
+          changeType: "ändrade kundfaktura",
+          entityType: "customer_invoice",
+          entityId: id,
+          valueBefore: before || prev.invoiceNumber,
+          valueAfter: after || prev.invoiceNumber,
+        });
+        persist(next);
+        return next;
+      });
+    },
+    [],
+  );
 
   const addSupplierInvoice = useCallback(
     (
@@ -1997,6 +2100,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updateSettings,
       addCustomerInvoice,
       archiveCustomerInvoice,
+      restoreCustomerInvoice,
+      updateCustomerInvoice,
       applyCustomerInvoiceReverseCharge,
       setCustomerInvoiceTaxMode,
       setCustomerInvoiceRotLabor,
@@ -2049,6 +2154,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updateSettings,
       addCustomerInvoice,
       archiveCustomerInvoice,
+      restoreCustomerInvoice,
+      updateCustomerInvoice,
       applyCustomerInvoiceReverseCharge,
       setCustomerInvoiceTaxMode,
       setCustomerInvoiceRotLabor,

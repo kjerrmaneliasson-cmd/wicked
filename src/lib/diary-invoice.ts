@@ -1,4 +1,4 @@
-import type { AppData } from "@/types";
+import type { AppData, WorkLog } from "@/types";
 import { formatSek } from "@/lib/format";
 
 export type DiaryProjectSummary = {
@@ -14,19 +14,54 @@ export type DiaryProjectSummary = {
   totalExVat: number;
   dateFrom: string;
   dateTo: string;
+  /** Ofakturerade poster som ingår i summeringen. */
+  workLogIds: string[];
 };
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
 }
 
-/** Projekt som finns i byggdagboken, med summerade belopp exkl. moms. */
+function activeInvoicesByProject(data: AppData): Map<string, string> {
+  /** projectId → senaste fakturadatum */
+  const latest = new Map<string, string>();
+  for (const inv of data.customerInvoices) {
+    if (inv.archivedAt || inv.voidedAt || !inv.projectId) continue;
+    const prev = latest.get(inv.projectId);
+    if (!prev || inv.invoiceDate > prev) {
+      latest.set(inv.projectId, inv.invoiceDate);
+    }
+  }
+  return latest;
+}
+
+/** True om dagboksposten fortfarande kan faktureras. */
+export function isWorkLogUnbilled(log: WorkLog, data: AppData): boolean {
+  if (log.archivedAt || !log.projectId) return false;
+  if (log.customerInvoiceId) {
+    const inv = data.customerInvoices.find((i) => i.id === log.customerInvoiceId);
+    // Aktiv faktura → redan hämtad. Arkiverad/makulerad → fri igen.
+    if (inv && !inv.archivedAt && !inv.voidedAt) return false;
+  }
+
+  const project = data.projects.find((p) => p.id === log.projectId);
+  if (!project || project.archivedAt) return false;
+  if (project.status === "fakturerad") return false;
+
+  // Äldre data utan koppling: poster t.o.m. senaste fakturadatum räknas som fakturerade.
+  if (!log.customerInvoiceId) {
+    const latestInvoiceDate = activeInvoicesByProject(data).get(log.projectId);
+    if (latestInvoiceDate && log.date <= latestInvoiceDate) return false;
+  }
+
+  return true;
+}
+
+/** Projekt med ofakturerade dagboksposter, summerade exkl. moms. */
 export function listDiaryProjectsForInvoice(
   data: AppData,
 ): DiaryProjectSummary[] {
-  const activeLogs = data.workLogs.filter(
-    (l) => !l.archivedAt && l.projectId,
-  );
+  const unbilledLogs = data.workLogs.filter((l) => isWorkLogUnbilled(l, data));
 
   type Agg = {
     hours: number;
@@ -35,12 +70,13 @@ export function listDiaryProjectsForInvoice(
     mileage: number;
     count: number;
     dates: string[];
+    workLogIds: string[];
     customerVotes: Map<string, number>;
   };
 
   const byProject = new Map<string, Agg>();
 
-  for (const log of activeLogs) {
+  for (const log of unbilledLogs) {
     const pid = log.projectId!;
     const current: Agg = byProject.get(pid) ?? {
       hours: 0,
@@ -49,6 +85,7 @@ export function listDiaryProjectsForInvoice(
       mileage: 0,
       count: 0,
       dates: [],
+      workLogIds: [],
       customerVotes: new Map<string, number>(),
     };
     current.hours += log.billableHours || 0;
@@ -57,6 +94,7 @@ export function listDiaryProjectsForInvoice(
     current.mileage += log.mileageFee || 0;
     current.count += 1;
     current.dates.push(log.date);
+    current.workLogIds.push(log.id);
     if (log.customerId) {
       current.customerVotes.set(
         log.customerId,
@@ -95,6 +133,7 @@ export function listDiaryProjectsForInvoice(
       totalExVat: round2(agg.labor + agg.materials + agg.mileage),
       dateFrom: dates[0] ?? "",
       dateTo: dates[dates.length - 1] ?? "",
+      workLogIds: agg.workLogIds,
     });
   }
 
@@ -104,7 +143,7 @@ export function listDiaryProjectsForInvoice(
 export function diarySummaryNotes(summary: DiaryProjectSummary): string {
   const parts = [
     `Hämtat från byggdagbok: ${summary.projectName}`,
-    `${summary.billableHours.toLocaleString("sv-SE", { maximumFractionDigits: 1 })} fakturerbara timmar (${summary.logCount} poster)`,
+    `${summary.billableHours.toLocaleString("sv-SE", { maximumFractionDigits: 1 })} fakturerbara timmar (${summary.logCount} ofakturerade poster)`,
     `Arbete ${formatSek(summary.laborExVat)} exkl. moms`,
     `Material ${formatSek(summary.materialsExVat)} exkl. moms`,
     `Bil ${formatSek(summary.mileageExVat)} exkl. moms`,

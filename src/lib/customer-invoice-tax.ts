@@ -15,6 +15,20 @@ import { createId } from "@/lib/format";
 
 /** Standard ROT-avdrag på arbetskostnad (Skatteverket — kan ändras). */
 export const ROT_DEDUCTION_RATE = 0.3;
+/** Standard RUT-avdrag på arbetskostnad (Skatteverket — kan ändras). */
+export const RUT_DEDUCTION_RATE = 0.5;
+
+export function isPrivateDeductionMode(
+  mode: CustomerInvoiceTaxMode,
+): boolean {
+  return mode === "rot" || mode === "rut";
+}
+
+export function deductionRateForMode(mode: CustomerInvoiceTaxMode): number {
+  if (mode === "rut") return RUT_DEDUCTION_RATE;
+  if (mode === "rot") return ROT_DEDUCTION_RATE;
+  return 0;
+}
 
 function roundMoney(n: number): number {
   return Math.round(n * 100) / 100;
@@ -34,8 +48,12 @@ export type RotEstimate = {
   customerPaysExVatApprox: number;
 };
 
-/** Uppskattning: ~30 % av arbetskraften kan sökas som ROT åt privatkund. */
-export function calcRotEstimate(invoice: CustomerInvoice): RotEstimate {
+/** Uppskattning av ROT/RUT-avdrag på arbetskraft åt privatkund. */
+export function calcRotEstimate(
+  invoice: CustomerInvoice,
+  mode: CustomerInvoiceTaxMode = resolveTaxMode(invoice),
+): RotEstimate {
+  const rate = deductionRateForMode(mode) || ROT_DEDUCTION_RATE;
   const total = Math.max(0, invoice.amountExVat);
   const laborRaw =
     invoice.rotLaborExVat == null || Number.isNaN(invoice.rotLaborExVat)
@@ -43,19 +61,24 @@ export function calcRotEstimate(invoice: CustomerInvoice): RotEstimate {
       : invoice.rotLaborExVat;
   const laborExVat = roundMoney(Math.min(total, Math.max(0, laborRaw)));
   const materialsExVat = roundMoney(Math.max(0, total - laborExVat));
-  const estimatedDeduction = roundMoney(laborExVat * ROT_DEDUCTION_RATE);
+  const estimatedDeduction = roundMoney(laborExVat * rate);
   return {
     laborExVat,
     materialsExVat,
     laborShare: total > 0 ? laborExVat / total : 0,
-    rate: ROT_DEDUCTION_RATE,
+    rate,
     estimatedDeduction,
     customerPaysExVatApprox: roundMoney(total - estimatedDeduction),
   };
 }
 
 export function resolveTaxMode(invoice: CustomerInvoice): CustomerInvoiceTaxMode {
-  if (invoice.taxMode === "standard" || invoice.taxMode === "reverse_charge" || invoice.taxMode === "rot") {
+  if (
+    invoice.taxMode === "standard" ||
+    invoice.taxMode === "reverse_charge" ||
+    invoice.taxMode === "rot" ||
+    invoice.taxMode === "rut"
+  ) {
     return invoice.taxMode;
   }
   return invoice.reverseCharge ? "reverse_charge" : "standard";
@@ -64,15 +87,38 @@ export function resolveTaxMode(invoice: CustomerInvoice): CustomerInvoiceTaxMode
 export function taxModeLabel(mode: CustomerInvoiceTaxMode): string {
   if (mode === "reverse_charge") return "Omvänd moms";
   if (mode === "rot") return "ROT";
+  if (mode === "rut") return "RUT";
   return "Vanlig moms";
 }
 
-export function rotStatusLabel(status: RotApplicationStatus | null | undefined): string {
-  if (status === "skickad") return "ROT-ansökan skickad";
-  if (status === "beviljad") return "ROT beviljad";
-  if (status === "avslagen") return "ROT avslagen";
-  if (status === "ej_skickad") return "ROT ej skickad";
-  return "ROT";
+export function rotStatusLabel(
+  status: RotApplicationStatus | null | undefined,
+  mode: CustomerInvoiceTaxMode = "rot",
+): string {
+  const kind = mode === "rut" ? "RUT" : "ROT";
+  if (status === "skickad") return `${kind}-ansökan skickad`;
+  if (status === "beviljad") return `${kind} beviljad`;
+  if (status === "avslagen") return `${kind} avslagen`;
+  if (status === "ej_skickad") return `${kind} ej skickad`;
+  return kind;
+}
+
+/** Sökbara taggar för moms/ROT/RUT (fakturlistan). */
+export function invoiceTaxSearchTags(invoice: CustomerInvoice): string {
+  const mode = resolveTaxMode(invoice);
+  const tags = [taxModeLabel(mode), mode];
+  if (isPrivateDeductionMode(mode)) {
+    tags.push(
+      rotStatusLabel(invoice.rotApplicationStatus, mode),
+      `${mode}-avdrag`,
+      `${mode}avdrag`,
+      `${mode} avdrag`,
+      "avdrag",
+      "skatteavdrag",
+      "privatperson",
+    );
+  }
+  return tags.join(" ");
 }
 
 /** Lägg tillbaka vanlig moms på en faktura som varit omvänd. */
@@ -90,11 +136,17 @@ export function withStandardVat(
   const baseInc = prevInc > 0 ? prevInc : amountExVat;
   const paidRatio = baseInc > 0 ? invoice.paidAmount / baseInc : 0;
 
+  const preservedMode = isPrivateDeductionMode(
+    invoice.taxMode ?? "standard",
+  )
+    ? invoice.taxMode!
+    : "standard";
+
   if (invoice.status === "betald") {
     return {
       ...invoice,
       reverseCharge: false,
-      taxMode: invoice.taxMode === "rot" ? "rot" : "standard",
+      taxMode: preservedMode,
       vatAmount,
       amountIncVat,
       paidAmount: amountIncVat,
@@ -108,7 +160,7 @@ export function withStandardVat(
   return {
     ...invoice,
     reverseCharge: false,
-    taxMode: invoice.taxMode === "rot" ? "rot" : "standard",
+    taxMode: preservedMode,
     vatAmount,
     amountIncVat,
     paidAmount,
@@ -192,26 +244,25 @@ export function applyCustomerInvoiceTaxMode(
   }
 
   const fromNotes = parseDiaryLaborExVatFromNotes(invoice.notes);
-  const labor =
-    mode === "rot"
-      ? rotLaborExVat !== undefined
-        ? rotLaborExVat
-        : fromNotes != null
-          ? fromNotes
-          : (invoice.rotLaborExVat ?? invoice.amountExVat)
-      : null;
+  const privateMode = isPrivateDeductionMode(mode);
+  const labor = privateMode
+    ? rotLaborExVat !== undefined
+      ? rotLaborExVat
+      : fromNotes != null
+        ? fromNotes
+        : (invoice.rotLaborExVat ?? invoice.amountExVat)
+    : null;
 
-  // standard eller rot → vanlig moms på fakturan
+  // standard / rot / rut → vanlig moms på fakturan
   const oldInc = invoice.amountIncVat;
   const updated = withStandardVat(
     {
       ...invoice,
       taxMode: mode,
-      rotApplicationStatus:
-        mode === "rot"
-          ? (rotStatus ?? invoice.rotApplicationStatus ?? "skickad")
-          : null,
-      rotLaborExVat: mode === "rot" ? labor : null,
+      rotApplicationStatus: privateMode
+        ? (rotStatus ?? invoice.rotApplicationStatus ?? "skickad")
+        : null,
+      rotLaborExVat: privateMode ? labor : null,
     },
     data.settings.vatRatePercent || 25,
   );
@@ -234,7 +285,9 @@ export function applyCustomerInvoiceRotLabor(
   rotLaborExVat: number | null,
 ): AppData {
   const invoice = data.customerInvoices.find((i) => i.id === invoiceId);
-  if (!invoice || resolveTaxMode(invoice) !== "rot") return data;
+  if (!invoice) return data;
+  const mode = resolveTaxMode(invoice);
+  if (!isPrivateDeductionMode(mode)) return data;
   const capped =
     rotLaborExVat == null
       ? null
@@ -247,7 +300,7 @@ export function applyCustomerInvoiceRotLabor(
       i.id === invoiceId
         ? {
             ...i,
-            taxMode: "rot",
+            taxMode: mode,
             reverseCharge: false,
             rotLaborExVat: capped,
           }
@@ -259,18 +312,19 @@ export function applyCustomerInvoiceRotLabor(
 /** Normalisera taxMode vid load från localStorage. */
 export function normalizeInvoiceTaxFields(invoice: CustomerInvoice): CustomerInvoice {
   const taxMode = resolveTaxMode(invoice);
+  const privateMode = isPrivateDeductionMode(taxMode);
   return {
     ...invoice,
     taxMode,
     reverseCharge: taxMode === "reverse_charge",
-    rotApplicationStatus:
-      taxMode === "rot" ? (invoice.rotApplicationStatus ?? "skickad") : null,
-    rotLaborExVat:
-      taxMode === "rot"
-        ? invoice.rotLaborExVat == null
-          ? invoice.amountExVat
-          : invoice.rotLaborExVat
-        : null,
+    rotApplicationStatus: privateMode
+      ? (invoice.rotApplicationStatus ?? "skickad")
+      : null,
+    rotLaborExVat: privateMode
+      ? invoice.rotLaborExVat == null
+        ? invoice.amountExVat
+        : invoice.rotLaborExVat
+      : null,
   };
 }
 

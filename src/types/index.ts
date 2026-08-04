@@ -279,7 +279,11 @@ export interface DocumentMeta {
 }
 
 /** Moms/ROT-läge — ROT är privatperson + ansökan, inte samma sak som omvänd moms. */
-export type CustomerInvoiceTaxMode = "standard" | "reverse_charge" | "rot";
+export type CustomerInvoiceTaxMode =
+  | "standard"
+  | "reverse_charge"
+  | "rot"
+  | "rut";
 
 export type RotApplicationStatus =
   | "ej_skickad"
@@ -391,6 +395,8 @@ export interface WorkLog {
   materials: string;
   /** Materialkostnad exklusive moms. */
   materialsCostExVat: number;
+  /** Satt när posten hämtats till en kundfaktura — döljs vid ny hämtning. */
+  customerInvoiceId?: string | null;
   archivedAt?: string | null;
 }
 

@@ -65,6 +65,12 @@ export interface FreeMoneyBreakdown {
   creditAvailable: number;
   creditUsed: number;
   vatToReserve: number;
+  /** Nettolön kvar att betala ut till personal (brutto − personalskatt). */
+  wagesNetToPay: number;
+  /** Bruttolön för perioden (summa). */
+  wagesGross: number;
+  /** Hela personalkostnaden: brutto + AG + semester (efter reserver). */
+  staffPayrollToCover: number;
   employerAndTaxToReserve: number;
   vacationProvision: number;
   overdueSupplierDebt: number;
@@ -121,6 +127,105 @@ export function calcStaffCosts(data: AppData) {
     });
 }
 
+/** Heltidsmånad: 40 tim/vecka × 52 / 12 ≈ 173,3 tim. */
+export const FULL_TIME_MONTH_HOURS = Math.round(((40 * 52) / 12) * 10) / 10;
+
+export type StaffSetAsideRow = {
+  employeeId: string;
+  name: string;
+  hours: number;
+  gross: number;
+  employerFee: number;
+  employeeTax: number;
+  vacation: number;
+  /** Det som ska läggas undan (AG + skatt + semester) — inte bruttolönen. */
+  setAside: number;
+  takesWage: boolean;
+};
+
+export type StaffSetAsidePlan = {
+  monthHoursFullTime: number;
+  vacationPercent: number;
+  employerFeePercent: number;
+  employeeTaxPercent: number;
+  /** Baserat på ifyllda periodtimmar. */
+  period: { rows: StaffSetAsideRow[]; totals: StaffSetAsideTotals };
+  /** Vid heltid varje månad (40 tim/vecka). */
+  monthlyFullTime: { rows: StaffSetAsideRow[]; totals: StaffSetAsideTotals };
+};
+
+type StaffSetAsideTotals = {
+  gross: number;
+  employerFee: number;
+  employeeTax: number;
+  vacation: number;
+  setAside: number;
+};
+
+function staffSetAsideTotals(rows: StaffSetAsideRow[]): StaffSetAsideTotals {
+  return rows.reduce(
+    (acc, r) => ({
+      gross: acc.gross + r.gross,
+      employerFee: acc.employerFee + r.employerFee,
+      employeeTax: acc.employeeTax + r.employeeTax,
+      vacation: acc.vacation + r.vacation,
+      setAside: acc.setAside + r.setAside,
+    }),
+    { gross: 0, employerFee: 0, employeeTax: 0, vacation: 0, setAside: 0 },
+  );
+}
+
+/**
+ * Tydlig plan: hur mycket semester / AG / skatt som ska läggas undan
+ * — per person och totalt, både för perioden och vid heltid/månad.
+ */
+export function calcStaffSetAsidePlan(data: AppData): StaffSetAsidePlan {
+  const { employerFeePercent, vacationProvisionPercent, employeeTaxPercent } =
+    normalizeSettings(data.settings);
+  const monthHours = FULL_TIME_MONTH_HOURS;
+
+  function rowFor(
+    employee: AppData["employees"][number],
+    hours: number,
+  ): StaffSetAsideRow {
+    const takesWage = employee.hourlyWage > 0;
+    const gross = takesWage ? employee.hourlyWage * hours : 0;
+    const employerFee = gross * (employerFeePercent / 100);
+    const employeeTax = gross * (employeeTaxPercent / 100);
+    const vacation = gross * (vacationProvisionPercent / 100);
+    return {
+      employeeId: employee.id,
+      name: employee.name,
+      hours,
+      gross,
+      employerFee,
+      employeeTax,
+      vacation,
+      setAside: employerFee + employeeTax + vacation,
+      takesWage,
+    };
+  }
+
+  const active = data.employees.filter((e) => !e.archivedAt);
+  const periodRows = active.map((e) => rowFor(e, e.hoursWorked));
+  const monthlyRows = active.map((e) => rowFor(e, monthHours));
+
+  return {
+    monthHoursFullTime: monthHours,
+    vacationPercent: vacationProvisionPercent,
+    employerFeePercent,
+    employeeTaxPercent,
+    period: {
+      rows: periodRows,
+      totals: staffSetAsideTotals(periodRows),
+    },
+    monthlyFullTime: {
+      rows: monthlyRows,
+      totals: staffSetAsideTotals(monthlyRows),
+    },
+  };
+}
+
 export function calcVatSummary(data: AppData) {
   const outgoing = data.vatEntries
     .filter((e) => !e.archivedAt && e.kind === "utgaende")
@@ -152,14 +257,23 @@ export function calcFreeMoney(data: AppData): FreeMoneyBreakdown {
     .filter((r) => r.kind === "semester")
     .reduce((sum, r) => sum + r.amount, 0);
 
+  const wagesGross = staff.reduce((sum, s) => sum + s.gross, 0);
   const employerAndTaxGross = staff.reduce(
     (sum, s) => sum + s.employerFee + s.employeeTax,
     0,
   );
   const vacationGross = staff.reduce((sum, s) => sum + s.vacation, 0);
+  // Nettolön = det som ska ut till personalen (skatt går till Skatteverket via AG/skatt-posten).
+  const wagesNetToPay = staff.reduce(
+    (sum, s) => sum + Math.max(0, s.gross - s.employeeTax),
+    0,
+  );
   // Redan lagt undan räknas bort — samma logik som momsreserv.
   const employerAndTaxToReserve = Math.max(0, employerAndTaxGross - reservedAg);
   const vacationProvision = Math.max(0, vacationGross - reservedVacation);
+  /** Brutto + AG + semester minus det som redan lagts undan för AG/skatt/semester. */
+  const staffPayrollToCover =
+    wagesNetToPay + employerAndTaxToReserve + vacationProvision;
 
   const overdueSupplierDebt = suppliers
     .filter((s) => s.dueDate < today && s.remainingDebt > 0)
@@ -176,10 +290,10 @@ export function calcFreeMoney(data: AppData): FreeMoneyBreakdown {
 
   const vatToReserve = vat.stillToReserve;
 
-  // Realistisk bild: hela kvarvarande leverantörsskulden (inte bara nästa del),
-  // plus moms/personal/semester. Avbetalningar ingår redan i skulden — räknas inte dubbelt.
+  // Realistisk bild: leverantörsskuld + moms + hela personalkostnaden (lön+AG+semester).
   const obligations =
     vatToReserve +
+    wagesNetToPay +
     employerAndTaxToReserve +
     vacationProvision +
     supplierDebtTotal;
@@ -295,6 +409,9 @@ export function calcFreeMoney(data: AppData): FreeMoneyBreakdown {
     creditAvailable: creditAvail,
     creditUsed: used,
     vatToReserve,
+    wagesNetToPay,
+    wagesGross,
+    staffPayrollToCover,
     employerAndTaxToReserve,
     vacationProvision,
     overdueSupplierDebt,

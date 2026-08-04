@@ -6,6 +6,7 @@ import { bankCategoryLabel } from "@/lib/bank/categorize";
 import { invoiceStatusLabel, supplierStatusLabel } from "@/lib/copy";
 import {
   calcRotEstimate,
+  isPrivateDeductionMode,
   resolveTaxMode,
   rotStatusLabel,
 } from "@/lib/customer-invoice-tax";
@@ -53,7 +54,7 @@ export type InvoiceRow = {
   vatAmount: number;
   amountIncVat: number;
   reverseCharge: boolean;
-  taxMode: "standard" | "reverse_charge" | "rot";
+  taxMode: "standard" | "reverse_charge" | "rot" | "rut";
   rotLabel: string | null;
   rotLaborExVat: number | null;
   rotEstimate: number | null;
@@ -304,16 +305,24 @@ export function buildAccountantPack(
       amountIncVat: i.amountIncVat,
       reverseCharge: resolveTaxMode(i) === "reverse_charge",
       taxMode: resolveTaxMode(i),
-      rotLabel:
-        resolveTaxMode(i) === "rot"
-          ? rotStatusLabel(i.rotApplicationStatus)
-          : null,
-      rotLaborExVat:
-        resolveTaxMode(i) === "rot" ? calcRotEstimate(i).laborExVat : null,
-      rotEstimate:
-        resolveTaxMode(i) === "rot"
-          ? calcRotEstimate(i).estimatedDeduction
-          : null,
+      rotLabel: (() => {
+        const mode = resolveTaxMode(i);
+        return isPrivateDeductionMode(mode)
+          ? rotStatusLabel(i.rotApplicationStatus, mode)
+          : null;
+      })(),
+      rotLaborExVat: (() => {
+        const mode = resolveTaxMode(i);
+        return isPrivateDeductionMode(mode)
+          ? calcRotEstimate(i, mode).laborExVat
+          : null;
+      })(),
+      rotEstimate: (() => {
+        const mode = resolveTaxMode(i);
+        return isPrivateDeductionMode(mode)
+          ? calcRotEstimate(i, mode).estimatedDeduction
+          : null;
+      })(),
       status: invoiceStatusLabel[i.status] ?? i.status,
       paid: i.paidAmount,
       remaining: i.remainingAmount,

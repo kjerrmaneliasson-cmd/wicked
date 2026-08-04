@@ -18,8 +18,10 @@ import { useAppStore } from "@/data/store";
 import { invoiceStatusLabel } from "@/lib/copy";
 import {
   calcRotEstimate,
+  isPrivateDeductionMode,
   resolveTaxMode,
   ROT_DEDUCTION_RATE,
+  RUT_DEDUCTION_RATE,
   rotStatusLabel,
   taxModeLabel,
 } from "@/lib/customer-invoice-tax";
@@ -39,6 +41,7 @@ export default function InvoiceDetailPage() {
     recordCustomerInvoicePayment,
     setCustomerInvoiceTaxMode,
     setCustomerInvoiceRotLabor,
+    updateCustomerInvoice,
   } = useAppStore();
   const { vatView, vatLabel } = useVatView();
   const vatRate = data.settings.vatRatePercent || 25;
@@ -50,11 +53,14 @@ export default function InvoiceDetailPage() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [laborRaw, setLaborRaw] = useState("");
+  const [dateError, setDateError] = useState("");
 
-  // Om fakturan kom från dagbok: använd "Arbete X kr" som ROT-underlag
+  // Om fakturan kom från dagbok: använd "Arbete X kr" som ROT/RUT-underlag
   // (inte hela beloppet som inkluderar material + bil).
   useEffect(() => {
-    if (!invoice || resolveTaxMode(invoice) !== "rot") return;
+    if (!invoice) return;
+    const mode = resolveTaxMode(invoice);
+    if (!isPrivateDeductionMode(mode)) return;
     const fromNotes = parseDiaryLaborExVatFromNotes(invoice.notes);
     if (fromNotes == null) return;
     const current = invoice.rotLaborExVat ?? invoice.amountExVat;
@@ -67,7 +73,7 @@ export default function InvoiceDetailPage() {
     ) {
       setCustomerInvoiceTaxMode(
         invoice.id,
-        "rot",
+        mode,
         invoice.rotApplicationStatus ?? "skickad",
         fromNotes,
       );
@@ -94,7 +100,10 @@ export default function InvoiceDetailPage() {
     (p) => p.invoiceId === invoice.id,
   );
   const taxMode = resolveTaxMode(invoice);
-  const rot = taxMode === "rot" ? calcRotEstimate(invoice) : null;
+  const rot = isPrivateDeductionMode(taxMode)
+    ? calcRotEstimate(invoice, taxMode)
+    : null;
+  const deductionKind = taxMode === "rut" ? "RUT" : "ROT";
   const laborDisplay =
     laborRaw ||
     String(invoice.rotLaborExVat ?? invoice.amountExVat).replace(".", ",");
@@ -108,10 +117,28 @@ export default function InvoiceDetailPage() {
     ["Kund", customer],
     ["Projekt", project],
     ["Fakturanummer", invoice.invoiceNumber],
-    ["Fakturadatum", formatDateSv(invoice.invoiceDate)],
-    ["Förfallodatum", formatDateSv(invoice.dueDate)],
     ["Anteckningar", invoice.notes || "—"],
   ];
+
+  function saveInvoiceDate(next: string) {
+    if (!next || next === invoice.invoiceDate) return;
+    if (next > invoice.dueDate) {
+      setDateError("Fakturadatum kan inte vara efter förfallodatum.");
+      return;
+    }
+    setDateError("");
+    updateCustomerInvoice(invoice.id, { invoiceDate: next });
+  }
+
+  function saveDueDate(next: string) {
+    if (!next || next === invoice.dueDate) return;
+    if (next < invoice.invoiceDate) {
+      setDateError("Förfallodatum kan inte vara före fakturadatum.");
+      return;
+    }
+    setDateError("");
+    updateCustomerInvoice(invoice.id, { dueDate: next });
+  }
 
   function onRegisterPayment(e: FormEvent) {
     e.preventDefault();
@@ -167,21 +194,24 @@ export default function InvoiceDetailPage() {
         {resolveTaxMode(invoice) === "reverse_charge" ? (
           <StatusBadge label="Omvänd moms" tone="neutral" />
         ) : null}
-        {resolveTaxMode(invoice) === "rot" ? (
+        {isPrivateDeductionMode(resolveTaxMode(invoice)) ? (
           <StatusBadge
-            label={rotStatusLabel(invoice.rotApplicationStatus)}
+            label={rotStatusLabel(
+              invoice.rotApplicationStatus,
+              resolveTaxMode(invoice),
+            )}
             tone="warn"
           />
         ) : null}
       </div>
 
       <section className="mb-5 rounded-[var(--radius)] border border-border bg-surface p-4 md:p-5">
-        <h2 className="text-sm font-semibold text-ink">Moms / ROT</h2>
+        <h2 className="text-sm font-semibold text-ink">Moms / ROT / RUT</h2>
         <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-          Omvänd moms = B2B. ROT = privatperson — ca{" "}
-          {formatPercent(ROT_DEDUCTION_RATE * 100)} av{" "}
-          <span className="text-ink">arbetskostnaden</span> kan sökas. Material
-          räknas inte.
+          Omvänd moms = B2B. ROT ≈ {formatPercent(ROT_DEDUCTION_RATE * 100)} och
+          RUT ≈ {formatPercent(RUT_DEDUCTION_RATE * 100)} av{" "}
+          <span className="text-ink">arbetskostnaden</span> (privatperson).
+          Material räknas inte.
         </p>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <Field label="Läge">
@@ -194,10 +224,10 @@ export default function InvoiceDetailPage() {
                 setCustomerInvoiceTaxMode(
                   invoice.id,
                   mode,
-                  mode === "rot"
+                  isPrivateDeductionMode(mode)
                     ? (invoice.rotApplicationStatus ?? "skickad")
                     : null,
-                  mode === "rot"
+                  isPrivateDeductionMode(mode)
                     ? (fromNotes ?? invoice.amountExVat)
                     : null,
                 );
@@ -206,16 +236,17 @@ export default function InvoiceDetailPage() {
               <option value="standard">Vanlig moms</option>
               <option value="reverse_charge">Omvänd moms (B2B)</option>
               <option value="rot">ROT (privatperson)</option>
+              <option value="rut">RUT (privatperson)</option>
             </SelectInput>
           </Field>
-          {taxMode === "rot" ? (
-            <Field label="ROT-ansökan">
+          {isPrivateDeductionMode(taxMode) ? (
+            <Field label={`${deductionKind}-ansökan`}>
               <SelectInput
                 value={invoice.rotApplicationStatus ?? "skickad"}
                 onChange={(e) =>
                   setCustomerInvoiceTaxMode(
                     invoice.id,
-                    "rot",
+                    taxMode,
                     e.target.value as RotApplicationStatus,
                   )
                 }
@@ -229,10 +260,10 @@ export default function InvoiceDetailPage() {
           ) : null}
         </div>
 
-        {taxMode === "rot" && rot ? (
+        {isPrivateDeductionMode(taxMode) && rot ? (
           <div className="mt-4 space-y-3 border-t border-border pt-4">
             <Field
-              label="Arbetskostnad exkl. moms (ROT-underlag)"
+              label={`Arbetskostnad exkl. moms (${deductionKind}-underlag)`}
               hint="Ange bara arbetskraft. Lämna = hela fakturabeloppet räknas som arbete."
             >
               <TextInput
@@ -258,13 +289,13 @@ export default function InvoiceDetailPage() {
               </div>
               <div className="rounded-xl border border-warn/30 bg-warn-soft/40 px-3 py-3">
                 <p className="text-[11px] text-ink-muted uppercase tracking-wide">
-                  Eventuellt ROT ({formatPercent(ROT_DEDUCTION_RATE * 100)})
+                  Eventuellt {deductionKind} ({formatPercent(rot.rate * 100)})
                 </p>
                 <Money amount={rot.estimatedDeduction} size="md" tone="warn" />
               </div>
               <div className="rounded-xl border border-border bg-black/15 px-3 py-3">
                 <p className="text-[11px] text-ink-muted uppercase tracking-wide">
-                  Material (ej ROT)
+                  Material (ej {deductionKind})
                 </p>
                 <Money amount={rot.materialsExVat} size="md" />
               </div>
@@ -328,7 +359,38 @@ export default function InvoiceDetailPage() {
       </div>
 
       <dl className="mt-6 divide-y divide-border rounded-[var(--radius)] border border-border bg-surface">
-        {rows.map(([label, value]) => (
+        {rows.slice(0, 3).map(([label, value]) => (
+          <div
+            key={label}
+            className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:justify-between"
+          >
+            <dt className="text-sm text-ink-muted">{label}</dt>
+            <dd className="text-sm font-medium text-ink">{value}</dd>
+          </div>
+        ))}
+        <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <dt className="text-sm text-ink-muted">Fakturadatum</dt>
+          <dd className="sm:w-48">
+            <TextInput
+              type="date"
+              value={invoice.invoiceDate}
+              onChange={(e) => saveInvoiceDate(e.target.value)}
+              aria-label="Fakturadatum"
+            />
+          </dd>
+        </div>
+        <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <dt className="text-sm text-ink-muted">Förfallodatum</dt>
+          <dd className="sm:w-48">
+            <TextInput
+              type="date"
+              value={invoice.dueDate}
+              onChange={(e) => saveDueDate(e.target.value)}
+              aria-label="Förfallodatum"
+            />
+          </dd>
+        </div>
+        {rows.slice(3).map(([label, value]) => (
           <div
             key={label}
             className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:justify-between"
@@ -338,6 +400,11 @@ export default function InvoiceDetailPage() {
           </div>
         ))}
       </dl>
+      {dateError ? (
+        <p className="mt-2 text-sm text-danger" role="alert">
+          {dateError}
+        </p>
+      ) : null}
 
       {canPay ? (
         <section className="mt-6 rounded-[var(--radius)] border border-accent/30 bg-accent-soft/20 p-5">

@@ -179,7 +179,16 @@ export function buildLocalCashTips(input: CashAdvicePayload): CashTip[] {
     });
   }
 
-  if (s.employerAndTaxToReserve + s.vacationProvision > 0) {
+  if (s.staffPayrollToCover > 0) {
+    tips.push({
+      id: "staff-payroll",
+      priority: s.freeMoney < 0 ? "high" : "medium",
+      title: "Glöm inte personallönen",
+      body: `${formatSek(s.staffPayrollToCover)} ska täckas för perioden (nettolön ${formatSek(s.wagesNetToPay)}, AG/skatt ${formatSek(s.employerAndTaxToReserve)}, semester ${formatSek(s.vacationProvision)}). Det är inte fria pengar.`,
+      href: "/anstallda",
+      hrefLabel: "Se personal",
+    });
+  } else if (s.employerAndTaxToReserve + s.vacationProvision > 0) {
     tips.push({
       id: "staff-reserves",
       priority: "medium",

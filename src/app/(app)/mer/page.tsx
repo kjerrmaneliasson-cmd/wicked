@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { HdhPromo } from "@/components/hdh/HdhPromo";
 import { PageHeader } from "@/components/ui/PageHeader";
 
 const groups = [
@@ -108,6 +109,9 @@ export default function MorePage() {
         title="Mer"
         description="Övriga moduler — samma gruppering som i sidomenyn."
       />
+      <div className="mb-8">
+        <HdhPromo variant="banner" />
+      </div>
       <div className="space-y-8">
         {groups.map((group) => (
           <section key={group.label}>

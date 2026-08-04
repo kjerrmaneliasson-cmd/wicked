@@ -34,7 +34,8 @@ export function EmployeeWageFields({
         )}
         <p className="text-xs text-ink-muted">
           Timlön 0 kr = ingen lönekostnad i hypotesen. Timmar = den här
-          perioden (påverkar AG/skatt i fria pengar).
+          perioden (påverkar lön + AG/skatt/semester i fria pengar och
+          Överlevnad).
         </p>
       </div>
       <div className="grid max-w-xl grid-cols-1 gap-2 sm:grid-cols-3">

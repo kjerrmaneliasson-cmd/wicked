@@ -127,8 +127,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <VatViewProvider>
-      <div className="min-h-screen md:grid md:grid-cols-[260px_1fr]">
-        <aside className="sticky top-0 z-30 hidden h-screen border-r border-border bg-[#121514]/95 p-4 md:flex md:flex-col">
+      <div className="min-h-screen md:grid md:grid-cols-[260px_minmax(0,1fr)]">
+        <aside className="sticky top-0 z-30 hidden h-screen border-r border-border bg-bg/95 p-4 backdrop-blur-sm md:flex md:flex-col">
           <div className="mb-6 shrink-0 px-2">
             <div className="flex items-center gap-2.5">
               <span className="wicked-mark">W</span>
@@ -182,7 +182,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </aside>
 
-        <div className="flex min-h-screen flex-col">
+        <div className="flex min-h-screen min-w-0 flex-col overflow-x-clip">
           <header className="border-b border-border bg-surface/70 px-4 py-3 md:hidden">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -209,7 +209,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
-          <main className="flex-1 px-4 py-6 pb-28 md:px-8 md:pb-8">
+          <main className="min-w-0 flex-1 overflow-x-clip px-4 py-6 pb-28 md:px-8 md:pb-8">
             {children}
           </main>
 

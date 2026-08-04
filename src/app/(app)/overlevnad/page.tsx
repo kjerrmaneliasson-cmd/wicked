@@ -153,6 +153,63 @@ export default function SurvivalPage() {
         />
       </section>
 
+      {plan.staffPayrollToCover > 0 ? (
+        <section
+          className={`mt-4 rounded-[var(--radius)] border p-4 md:p-5 ${
+            plan.status === "critical" || plan.status === "tight"
+              ? "border-warn/40 bg-warn-soft/40"
+              : "border-border bg-surface"
+          }`}
+        >
+          <p className="text-sm font-semibold text-ink">
+            Personal att täcka (glöm inte)
+          </p>
+          <p className="mt-1 text-sm text-ink-muted">
+            Utifrån periodtimmar under Personal — ingår i fria pengar.
+          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <p className="text-xs text-ink-muted">Nettolön ut</p>
+              <p className="mt-0.5 text-lg font-semibold tabular text-ink">
+                {formatSek(plan.wagesNetToPay)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-ink-muted">Bruttolön</p>
+              <p className="mt-0.5 text-lg font-semibold tabular text-ink">
+                {formatSek(plan.wagesGross)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-ink-muted">AG/skatt + semester</p>
+              <p className="mt-0.5 text-lg font-semibold tabular text-ink">
+                {formatSek(
+                  Math.max(
+                    0,
+                    plan.staffPayrollToCover - plan.wagesNetToPay,
+                  ),
+                )}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-ink-muted">Totalt att täcka</p>
+              <p className="mt-0.5 text-lg font-semibold tabular text-ink">
+                {formatSek(plan.staffPayrollToCover)}
+              </p>
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-ink-muted">
+            <Link
+              href="/anstallda"
+              className="font-medium text-accent underline-offset-2 hover:underline"
+            >
+              Öppna Personal
+            </Link>{" "}
+            för per person och månadsundanlägg.
+          </p>
+        </section>
+      ) : null}
+
       <section className="mt-4 rounded-[var(--radius)] border border-accent/25 bg-surface p-5 md:p-6">
         <p className="text-sm font-semibold text-ink">
           För att vända till positivt
@@ -190,16 +247,28 @@ export default function SurvivalPage() {
             </p>
           </div>
           <div>
-            <p className="text-xs text-ink-muted">Break-even denna vecka</p>
+            <p className="text-xs text-ink-muted">
+              {plan.breakEvenWeeks != null
+                ? "Break-even i tid"
+                : "Break-even i timmar"}
+            </p>
             <p className="mt-1 text-lg font-semibold tabular text-ink">
-              {plan.breakEvenHours != null
-                ? `${plan.breakEvenHours.toLocaleString("sv-SE")} tim`
-                : "—"}
+              {plan.breakEvenWeeks != null
+                ? `ca ${plan.breakEvenWeeks.toLocaleString("sv-SE")} veckor`
+                : plan.breakEvenHours != null
+                  ? `${plan.breakEvenHours.toLocaleString("sv-SE")} tim`
+                  : "—"}
             </p>
             <p className="mt-0.5 text-xs text-ink-muted">
+              {plan.activeStaffCount > 0
+                ? `${plan.activeStaffCount} pers × 40 tim = ${plan.weeklyCapacityHours.toLocaleString("sv-SE")} tim/vecka`
+                : "Lägg till personal under Företag"}
+              {plan.breakEvenHours != null
+                ? ` · ${plan.breakEvenHours.toLocaleString("sv-SE")} tim totalt`
+                : ""}
               {plan.avgBillableRateExVat > 0
-                ? `ca ${formatSek(plan.avgBillableRateExVat)}/tim snitt`
-                : "Sätt timpeng på personal"}
+                ? ` · ca ${formatSek(plan.avgBillableRateExVat)}/tim`
+                : ""}
             </p>
           </div>
         </div>
@@ -215,7 +284,7 @@ export default function SurvivalPage() {
         ) : null}
 
         {nextMove ? (
-          <div className="mt-5 rounded-xl border border-border bg-black/20 px-4 py-3">
+          <div className="mt-5 rounded-xl border border-border bg-surface-muted/70 px-4 py-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-accent">
               Nästa drag
             </p>

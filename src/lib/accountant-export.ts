@@ -140,9 +140,11 @@ export function buildAccountantCsv(pack: AccountantPack): string {
         i.amountIncVat,
         i.taxMode === "rot"
           ? "ROT"
-          : i.reverseCharge
-            ? "Omvänd"
-            : "Vanlig",
+          : i.taxMode === "rut"
+            ? "RUT"
+            : i.reverseCharge
+              ? "Omvänd"
+              : "Vanlig",
         i.rotLabel ?? "",
         i.rotLaborExVat ?? "",
         i.rotEstimate ?? "",
@@ -392,9 +394,11 @@ export function printAccountantPack(pack: AccountantPack): void {
     esc(
       i.taxMode === "rot"
         ? (i.rotLabel ?? "ROT")
-        : i.reverseCharge
-          ? "Omvänd"
-          : "Vanlig",
+        : i.taxMode === "rut"
+          ? (i.rotLabel ?? "RUT")
+          : i.reverseCharge
+            ? "Omvänd"
+            : "Vanlig",
     ),
     esc(i.status),
     esc(money(i.remaining)),

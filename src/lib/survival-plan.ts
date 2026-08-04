@@ -64,6 +64,12 @@ export type SurvivalPlan = {
   overdueSupplierDebt: number;
   vatToReserve: number;
   staffToReserve: number;
+  /** Nettolön att betala ut. */
+  wagesNetToPay: number;
+  /** Bruttolön perioden. */
+  wagesGross: number;
+  /** Lön + AG + semester som måste täckas (glöm inte). */
+  staffPayrollToCover: number;
   /** Ungefär hur mycket som behövs in för att komma under 75 % kreditutnyttjande. */
   cashToEaseCredit: number;
   /** Kr som behövs för fria pengar ≥ 0. */
@@ -72,8 +78,14 @@ export type SurvivalPlan = {
   toPositiveForecast30: number;
   /** Kr som fortfarande saknas även om alla öppna kundfakturor betalas. */
   gapAfterCustomersPay: number;
-  /** Ungefärliga fakturerbara timmar för att täcka toPositiveFreeMoney. */
+  /** Ungefärliga fakturerbara timmar totalt för att täcka toPositiveFreeMoney. */
   breakEvenHours: number | null;
+  /** Ungefärliga veckor med nuvarande personalkapacitet. */
+  breakEvenWeeks: number | null;
+  /** Fakturerbar kapacitet per vecka (personer × 40 tim heltid). */
+  weeklyCapacityHours: number;
+  /** Antal aktiva medarbetare som räknas i kapaciteten. */
+  activeStaffCount: number;
   /** Snitt timpeng som används i break-even. */
   avgBillableRateExVat: number;
   unbilledHours: number;
@@ -120,6 +132,7 @@ const ACTION_SEQUENCE: Record<string, number> = {
   "stop-leak": 50,
   "overdue-debts": 60,
   "vat-buffer": 70,
+  "staff-payroll": 75,
   "friday-bank": 80,
   "cut-recurring": 90,
   "plan-debts": 100,
@@ -164,6 +177,7 @@ export function buildSurvivalPlan(data: AppData): SurvivalPlan {
   const gapAfterCustomersPay = Math.max(0, -base.freeMoneyIfCustomersPay);
 
   const activeEmployees = data.employees.filter((e) => !e.archivedAt);
+  const activeStaffCount = activeEmployees.length;
   const rates = activeEmployees
     .map((e) => e.billableRateExVat)
     .filter((r) => r > 0);
@@ -171,6 +185,10 @@ export function buildSurvivalPlan(data: AppData): SurvivalPlan {
     rates.length > 0
       ? rates.reduce((s, r) => s + r, 0) / rates.length
       : 0;
+
+  // Heltid = 40 tim/person och vecka. Utan personal i registret: ingen kapacitet.
+  const FULL_TIME_WEEK_HOURS = 40;
+  const weeklyCapacityHours = activeStaffCount * FULL_TIME_WEEK_HOURS;
 
   const weeklyRecurring = recurringOutflowByDays(
     data.recurringCosts ?? [],
@@ -190,7 +208,7 @@ export function buildSurvivalPlan(data: AppData): SurvivalPlan {
           : inv.remainingDebt),
       0,
     );
-  // Break-even: täck gap till fria pengar, annars minst en veckas fasta + akuta delbetalningar.
+  // Break-even: totalt gap till fria pengar (inte "denna vecka").
   const breakEvenTarget =
     toPositiveFreeMoney > 0
       ? toPositiveFreeMoney
@@ -198,6 +216,10 @@ export function buildSurvivalPlan(data: AppData): SurvivalPlan {
   const breakEvenHours =
     avgBillableRateExVat > 0 && breakEvenTarget > 0
       ? Math.ceil((breakEvenTarget / avgBillableRateExVat) * 10) / 10
+      : null;
+  const breakEvenWeeks =
+    breakEvenHours != null && weeklyCapacityHours > 0
+      ? Math.ceil((breakEvenHours / weeklyCapacityHours) * 10) / 10
       : null;
 
   const recentWorkLogs = (data.workLogs ?? []).filter(
@@ -527,8 +549,20 @@ export function buildSurvivalPlan(data: AppData): SurvivalPlan {
     });
   }
 
-  // 13) Personalreserver
-  if (base.employerAndTaxToReserve + base.vacationProvision > 0) {
+  // 13) Personal — lön + AG + semester (ska inte glömmas i kris)
+  if (base.staffPayrollToCover > 0) {
+    const isCritical = status === "critical" || status === "tight";
+    actions.push({
+      id: "staff-payroll",
+      horizon: isCritical ? "nu" : 30,
+      priority: isCritical ? "high" : "medium",
+      title: "Täck personallön (glöm inte)",
+      body: `${formatSek(base.staffPayrollToCover)} för perioden: nettolön ${formatSek(base.wagesNetToPay)}, AG/skatt ${formatSek(base.employerAndTaxToReserve)}, semester ${formatSek(base.vacationProvision)}. Brutto ${formatSek(base.wagesGross)}. Det är inte fria pengar.`,
+      href: "/anstallda",
+      hrefLabel: "Se personal",
+      amount: base.staffPayrollToCover,
+    });
+  } else if (base.employerAndTaxToReserve + base.vacationProvision > 0) {
     actions.push({
       id: "staff-reserve",
       horizon: 90,
@@ -595,12 +629,18 @@ export function buildSurvivalPlan(data: AppData): SurvivalPlan {
     supplierDebtTotal: base.supplierDebtTotal,
     overdueSupplierDebt: base.overdueSupplierDebt,
     vatToReserve: base.vatToReserve,
-    staffToReserve: base.employerAndTaxToReserve + base.vacationProvision,
+    staffToReserve: base.staffPayrollToCover,
+    wagesNetToPay: base.wagesNetToPay,
+    wagesGross: base.wagesGross,
+    staffPayrollToCover: base.staffPayrollToCover,
     cashToEaseCredit,
     toPositiveFreeMoney,
     toPositiveForecast30,
     gapAfterCustomersPay,
     breakEvenHours,
+    breakEvenWeeks,
+    weeklyCapacityHours,
+    activeStaffCount,
     avgBillableRateExVat,
     unbilledHours,
     unbilledEstimateExVat,

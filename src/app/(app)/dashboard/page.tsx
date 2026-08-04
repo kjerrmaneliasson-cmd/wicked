@@ -8,6 +8,7 @@ import { CreditFacilityCard } from "@/components/dashboard/CreditFacilityCard";
 import { MoneyGuide } from "@/components/dashboard/MoneyGuide";
 import { WickedHeroVisual } from "@/components/dashboard/WickedHeroVisual";
 import { UpcomingJobsPanel } from "@/components/dashboard/UpcomingJobsPanel";
+import { HdhPromo } from "@/components/hdh/HdhPromo";
 import { ForecastDisclaimer } from "@/components/ui/ForecastDisclaimer";
 import { Money } from "@/components/ui/Money";
 import { useVatView } from "@/components/vat/VatViewProvider";
@@ -812,6 +813,8 @@ export default function DashboardPage() {
         </Panel>
       </div>
 
+      <HdhPromo variant="banner" dismissible className="mt-2" />
+
       <div className="border-t border-border pt-4">
         <button
           type="button"
@@ -835,14 +838,13 @@ export default function DashboardPage() {
               <Money amount={summary.freeMoney} size="xl" tone={freeTone} />
             </div>
             <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted">
-              Kontosaldo minus moms, AG/personalskatt/semester som ännu inte
-              lagts undan, och hela leverantörsskulden. Inte samma sak som
-              likviditetsprognosen ovan.
+              Kontosaldo minus moms, nettolön, AG/personalskatt/semester och hela
+              leverantörsskulden. Inte samma sak som likviditetsprognosen ovan.
             </p>
             <div className="mt-5">
               <ForecastDisclaimer
                 details={[
-                  "Fria pengar = kontosaldo − (moms + AG/skatt/semester kvar att lägga undan + leverantörsskuld).",
+                  "Fria pengar = kontosaldo − (moms + nettolön + AG/skatt/semester + leverantörsskuld).",
                   "Belopp du redan lagt undan i reserver räknas bort.",
                 ]}
               />

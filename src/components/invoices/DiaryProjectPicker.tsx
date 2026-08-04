@@ -21,15 +21,17 @@ export function DiaryProjectPicker({
   const projects = useMemo(() => listDiaryProjectsForInvoice(data), [data]);
   const [selectedId, setSelectedId] = useState(projects[0]?.projectId ?? "");
 
-  const selected = projects.find((p) => p.projectId === selectedId) ?? null;
+  const selected =
+    projects.find((p) => p.projectId === selectedId) ?? projects[0] ?? null;
+  const selectValue = selected?.projectId ?? "";
 
   if (projects.length === 0) {
     return (
       <section className="rounded-[var(--radius)] border border-dashed border-border bg-surface-muted/40 p-4">
         <h2 className="font-semibold text-ink">Hämta från byggdagbok</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Inga projekt med dagboksposter ännu. Logga tid under Byggdagbok
-          först — sedan kan du hämta beloppet hit.
+          Inga ofakturerade dagboksposter just nu. Redan fakturerade tider
+          döljs här — logga ny tid under Byggdagbok för att hämta igen.
         </p>
       </section>
     );
@@ -39,14 +41,14 @@ export function DiaryProjectPicker({
     <section className="rounded-[var(--radius)] border border-accent/30 bg-accent-soft/30 p-4">
       <h2 className="font-semibold text-ink">Hämta från byggdagbok</h2>
       <p className="mt-1 text-sm text-ink-muted">
-        Välj ett projekt så fylls kund, projekt och belopp exkl. moms in
-        automatiskt.
+        Bara ofakturerade poster och tider visas. Välj projekt så fylls kund,
+        projekt och belopp exkl. moms in automatiskt.
       </p>
 
       <label className="mt-3 block space-y-1.5">
         <span className="text-sm font-medium text-ink">Projekt i dagboken</span>
         <SelectInput
-          value={selectedId}
+          value={selectValue}
           onChange={(e) => setSelectedId(e.target.value)}
         >
           {projects.map((p) => (
